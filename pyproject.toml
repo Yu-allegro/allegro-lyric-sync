@@ -1,0 +1,73 @@
+[project]
+name = "allegro-lyric-sync"
+version = "0.1.0"
+description = "日文歌词强制对齐 → 中日双语时间轴字幕（日/罗/中/英）。by Y.M.Z (Yu-allegro)。"
+authors = [{ name = "Y.M.Z (Yu-allegro)" }]
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+# 运行依赖与原项目一致 —— 算法核心没改，所以依赖也没变。
+# 环境刻意不复制：17 GB 的 venv/models 留在原处，通过 .env 指过来。
+dependencies = [
+    "torch>=2.1",
+    # torchaudio 2.9 删除本项目强制对齐所用的 functional.forced_align；迁移前锁上界。
+    "torchaudio>=2.0,<2.9",
+    "transformers",
+    "audio-separator",
+    "PoPE-pytorch",
+    "PyYAML",
+    "numpy",
+    "soundfile",
+    "librosa",
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "python-dotenv",
+    "requests",
+    "fugashi",
+    "unidic-lite",
+    "pykakasi",
+    "pypinyin",
+]
+
+[project.scripts]
+allegro-lyric-sync = "allegro_lyric_sync.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = [
+    "allegro_lyric_sync",
+    "allegro_lyric_sync._vendor",
+    "allegro_lyric_sync._vendor.tkinterdnd2",
+    "allegro_lyric_sync.alignment",
+    "allegro_lyric_sync.audio",
+    "allegro_lyric_sync.config",
+    "allegro_lyric_sync.inference",
+    "allegro_lyric_sync.io",
+    "allegro_lyric_sync.melody",
+    "allegro_lyric_sync.text",
+]
+
+[tool.setuptools.package-data]
+allegro_lyric_sync = [
+    "text/data/cmudict/*",
+    "_vendor/tkinterdnd2/LICENSE",
+    "_vendor/tkinterdnd2/tkdnd/win-x64/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["tmp", "tools", "out", "out_stuck_repro", "assets", ".git"]
+markers = [
+    "slow: 耗时较长或依赖真实模型的回归测试",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# 与原项目同一套规则取向：E/F 基础 + I 导入排序
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
