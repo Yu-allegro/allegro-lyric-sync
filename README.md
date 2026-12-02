@@ -18,7 +18,8 @@
 
 ## 核心特性
 
-- **四轨字幕输出**：支持 `SRT`、`ASS`、`LRC`、`JSON`，可通过 `--tracks`（如 `日罗中英`、`日中`、`罗中`）自由裁剪轨道与排列顺序。
+- **四轨字幕输出**：支持 `SRT`、`ASS`、`K-ASS`（带 `\kf` 逐字卡拉 OK 走字标签，可直接进 Aegisub）、`LRC`、`JSON`，可通过 `--tracks`（如 `日罗中英`、`日中`、`罗中`）自由裁剪轨道与排列顺序。
+- **低置信自动兜底与声谱微调**：默认启用 **Qwen3-ForcedAligner-0.6B**，在主流程结束后自动接管低置信行或 2-pass 回退行；另提供可选的纯 NumPy **字级声谱吸附**（`--spectral-snap` / GUI 复选框），按人声频段能量谷与频谱突变收紧逐字边界。
 - **独立手工轨道覆盖**：除日文原文（必填、用于声学对齐）外，手工罗马音、中文、英文各占一个 `.txt`，按行号一一对应；手工罗马音优先于自动读音推导，适合连读、变音或 Vocaloid 实际演唱读音。
 - **工程化与免重跑导出**：支持保存为 `.lyric.json`（兼容旧版 `.pjsk.json`）工程文件。在「逐行核对」页双击任意行即可编辑中文、英文与罗马音；修改译文、轨道或输出格式后点「重新导出」，**直接复用已有时间轴，无需重新加载模型**。
 - **独立子进程与显存隔离**：GUI 每次打轴都在一次性子进程中执行，任务完成、失败或取消后进程退出，CUDA 上下文与模型内存立即归还操作系统；人声分离与对齐分阶段释放模型。
@@ -59,9 +60,10 @@ EVERYRIC_ALIGNMENT_OWSM_PYTHON_PATH=/path/to/.venv-owsm/Scripts/python.exe
 
 | 资产 | 大致体积 | 缺失影响 |
 |---|---|---|
-| omniASR-CTC-300M + MMS-1b（HF 缓存） | ~4.9 GB | 快速路径不可用 |
+| omniASR-CTC-300M（HF 缓存） | ~1.2 GB | 快速路径与两遍细化不可用 |
 | OWSM CTC v4 1B（HF 缓存） | ~3.9 GB | 深栈不可用 |
 | bs-polarformer-fp16 分离器 | ~98 MB | 深栈不可用 |
+| Qwen3-ForcedAligner-0.6B（可选，`.models/` 或 HF 缓存） | ~1.7 GB | 跳过低置信行自动兜底（需同时安装 `qwen-asr`） |
 | RMVPE 权重（可选） | ~173 MB | 自动回落 FCPE，音高标注略逊 |
 | OWSM 隔离 Python 环境 | ~8.3 GB | OWSM 深栈无法运行 |
 
@@ -103,11 +105,17 @@ python tools/build_exe.py
 # 仅输出日文 + 自动罗马音（适合先看轴）
 python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --tracks 日罗
 
-# 完整深栈 + 独立手工轨道，输出 SRT 与 ASS
-python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --romaji romaji.txt --zh zh.txt --en en.txt --depth heavy -f srt,ass -o out
+# 完整深栈 + 独立手工轨道，输出 SRT、ASS 与 K-ASS（走字卡拉 OK）
+python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --romaji romaji.txt --zh zh.txt --en en.txt --depth heavy -f srt,ass,kass -o out
+
+# 开启实验性字级声谱吸附（需要更贴合起音的走字轴时）
+python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --depth heavy --spectral-snap -f kass,json -o out
+
+# 关闭 Qwen3 低置信行自动兜底
+python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --no-qwen-rescue -f srt,ass
 
 # 已有对齐结果 JSON 时，直接切换轨道或格式重新导出（不重新对齐）
-python -m allegro_lyric_sync.cli inspect out/song.json -f srt,ass,lrc --tracks 日中
+python -m allegro_lyric_sync.cli inspect out/song.json -f srt,ass,kass,lrc --tracks 日中
 ```
 
 > 命令行同时保留 `-t/--translation`（支持 `原文|中文|英文` 或 CSV/TSV）以兼容旧脚本；新项目推荐使用 `--romaji` / `--zh` / `--en` 独立轨道。
@@ -192,12 +200,13 @@ allegro-lyric-sync/
 │   ├── project.py             .lyric.json 工程模型、指纹校验与原子导出
 │   ├── project_actions.py     工程保存/打开/导出/校对交互控制
 │   ├── project_view.py        逐行核对表格与行编辑弹窗
-│   ├── caption_out.py         SRT / ASS / LRC / JSON 四轨格式化
+│   ├── caption_out.py         SRT / ASS / K-ASS / LRC / JSON 四轨格式化
+│   ├── qwen_rescue.py         Qwen3-ForcedAligner 低置信/回退行自动兜底
 │   ├── ui_theme.py            主题色彩、字体解析与对比度体系
 │   ├── ui_widgets.py          自定义控件（BrandHeader / FieldRow / FormatChip / LogView）
 │   ├── env.py                 入口 .env 环境变量加载
 │   ├── alignment/             强制对齐引擎、两遍细化与句尾延展
-│   ├── audio/                 音频加载、人声分离、VAD 与分块
+│   ├── audio/                 音频加载、人声分离、VAD、分块与字级声谱吸附（spectral_snap）
 │   ├── melody/                音高提取
 │   ├── text/                  日/英/韩读音推导与音节切分（含 cmudict）
 │   └── config/                路径与 pydantic-settings 配置

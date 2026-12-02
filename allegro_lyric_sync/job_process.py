@@ -37,6 +37,8 @@ def _stop_process_tree(proc: subprocess.Popen) -> None:
 def sync_file_isolated(
     media_path: str | Path, lyric_texts: list[str], language: str = 'ja',
     *, min_depth: str | None = None, with_melody: bool = True,
+    spectral_snap: bool = False,
+    qwen_rescue: bool = True,
     cancel_check: Callable[[], bool] | None = None,
     force_cancel_check: Callable[[], bool] | None = None,
 ) -> SyncOutcome:
@@ -55,6 +57,7 @@ def sync_file_isolated(
         request.write_text(json.dumps(dict(
             media_path=str(Path(media_path).resolve()), lyric_texts=lyric_texts,
             language=language, min_depth=min_depth, with_melody=with_melody,
+            spectral_snap=spectral_snap, qwen_rescue=qwen_rescue,
         ), ensure_ascii=False), encoding='utf-8')
         env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
         root = str(Path(__file__).resolve().parents[1])

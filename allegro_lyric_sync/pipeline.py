@@ -344,6 +344,8 @@ class LyricSyncPipeline:
         *,
         min_depth: str | None = None,
         with_melody: bool = True,
+        spectral_snap: bool = False,
+        qwen_rescue: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         """미디어 파일(영상/오디오) + 가사 줄 → 정렬 결과.
@@ -384,6 +386,8 @@ class LyricSyncPipeline:
             language=language,
             min_depth=min_depth,
             with_melody=with_melody,
+            spectral_snap=spectral_snap,
+            qwen_rescue=qwen_rescue,
             cancel_check=cancel_check,
         )
 
@@ -395,6 +399,8 @@ class LyricSyncPipeline:
         *,
         min_depth: str | None = None,
         with_melody: bool = True,
+        spectral_snap: bool = False,
+        qwen_rescue: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         """이미 로드된 ``AudioData`` + ``LyricLine`` 목록 → 정렬 결과."""
@@ -403,7 +409,9 @@ class LyricSyncPipeline:
         try:
             return self._sync_audio(
                 audio, lyric_lines, language, min_depth=min_depth,
-                with_melody=with_melody, cancel_check=cancel_check,
+                with_melody=with_melody, spectral_snap=spectral_snap,
+                qwen_rescue=qwen_rescue,
+                cancel_check=cancel_check,
             )
         finally:
             release_models()
@@ -411,6 +419,8 @@ class LyricSyncPipeline:
     def _sync_audio(
         self, audio: Any, lyric_lines: list[Any], language: str | None = None,
         *, min_depth: str | None = None, with_melody: bool = True,
+        spectral_snap: bool = False,
+        qwen_rescue: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         from allegro_lyric_sync.memory import release_models
@@ -456,7 +466,9 @@ class LyricSyncPipeline:
             # fast로 끝 — 분리를 아예 안 한 것 자체가 이 라우팅의 이득이다.
             return self._finish(
                 fast_results, {}, _DEPTH_FAST, anchor, audio, lang, routing,
-                with_melody=with_melody, cancel_check=cancel_check,
+                with_melody=with_melody, spectral_snap=spectral_snap,
+                qwen_rescue=qwen_rescue,
+                cancel_check=cancel_check,
             )
 
         # ---- 2단계: deep(분리 → owsm 앵커 → 2패스 리파인) ---------------------
@@ -492,6 +504,8 @@ class LyricSyncPipeline:
                         escalated["results"], escalated["pron_data"], _DEPTH_HEAVY,
                         escalated["engine"], audio, lang, routing,
                         with_melody=with_melody, vocals=sep_result.vocals,
+                        spectral_snap=spectral_snap,
+                        qwen_rescue=qwen_rescue,
                         cancel_check=cancel_check,
                     )
                 logger.info("heavy 승급 기각(개선 없음): %d → %d", before, after)
@@ -499,6 +513,8 @@ class LyricSyncPipeline:
         return self._finish(
             deep["results"], deep["pron_data"], depth, deep["engine"], audio, lang, routing,
             with_melody=with_melody, vocals=sep_result.vocals,
+            spectral_snap=spectral_snap,
+            qwen_rescue=qwen_rescue,
             cancel_check=cancel_check,
         )
 
@@ -676,6 +692,8 @@ class LyricSyncPipeline:
         routing: dict[str, Any],
         with_melody: bool = True,
         vocals: Any = None,
+        spectral_snap: bool = False,
+        qwen_rescue: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         """정렬 결과 → 와이어 세그먼트. 원본 worker의 직렬화 꼬리와 같은 모양을 만든다."""
@@ -708,7 +726,72 @@ class LyricSyncPipeline:
         #   한글 = kana_hangul.kana_to_hangul()
         #   로마자 = kana_romaji.kana_to_romaji()
         # 즉 "서버가 하던 언어별 분기"만 뺀 것이고, 읽기·표기 변환 로직은 복사하지 않았다.
+        if qwen_rescue:
+            _check_cancel(cancel_check)
+            try:
+                from allegro_lyric_sync.qwen_rescue import rescue_low_confidence_lines
+
+                rescue_audio = vocals if vocals is not None else audio
+                rescue_stats = rescue_low_confidence_lines(
+                    segments,
+                    rescue_audio,
+                    depth=depth,
+                    language=lang,
+                    cancel_check=cancel_check,
+                )
+                if rescue_stats.candidate_lines > 0 or rescue_stats.rescued_lines > 0:
+                    routing["qwen_rescue"] = {
+                        "candidate_lines": rescue_stats.candidate_lines,
+                        "rescued_lines": rescue_stats.rescued_lines,
+                        "windows_run": rescue_stats.windows_run,
+                        "skipped_reason": rescue_stats.skipped_reason,
+                    }
+                if rescue_stats.rescued_lines > 0:
+                    logger.info(
+                        "Qwen3 低置信兜底: 修正 %d/%d 行 (%d 个窗口)",
+                        rescue_stats.rescued_lines,
+                        rescue_stats.candidate_lines,
+                        rescue_stats.windows_run,
+                    )
+                elif rescue_stats.skipped_reason == "unavailable" and rescue_stats.candidate_lines > 0:
+                    logger.info(
+                        "发现 %d 行低置信/回退行，但未检测到本地 Qwen3-ForcedAligner，跳过兜底",
+                        rescue_stats.candidate_lines,
+                    )
+            except SyncCancelled:
+                raise
+            except Exception:
+                logger.warning("Qwen3 低置信兜底失败，保留原对齐时间轴", exc_info=True)
+
         self._derive_pron_variants(segments, lang)
+
+        if spectral_snap:
+            _check_cancel(cancel_check)
+            try:
+                from allegro_lyric_sync.audio.spectral_snap import snap_segments_to_spectrum
+
+                snap_audio = vocals if vocals is not None else audio
+                snap_source = "vocals" if vocals is not None else "audio"
+                snap_stats = snap_segments_to_spectrum(segments, snap_audio)
+                routing["spectral_snap"] = {
+                    "source": snap_source,
+                    "total_boundaries": snap_stats.total_boundaries,
+                    "snapped_boundaries": snap_stats.snapped_boundaries,
+                    "mean_shift_ms": snap_stats.mean_shift_ms,
+                    "max_shift_ms": snap_stats.max_shift_ms,
+                }
+                logger.info(
+                    "字级声谱吸附(%s): %d/%d 边界微调 (均移 %.2fms, 最大 %.2fms)",
+                    snap_source,
+                    snap_stats.snapped_boundaries,
+                    snap_stats.total_boundaries,
+                    snap_stats.mean_shift_ms,
+                    snap_stats.max_shift_ms,
+                )
+            except SyncCancelled:
+                raise
+            except Exception:
+                logger.warning("字级声谱吸附失败，保留原对齐时间轴", exc_info=True)
 
         # 멜로디(키 추정 + 음절별 음표) — **기본 꺼짐**.
         #

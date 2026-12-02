@@ -212,6 +212,51 @@ def to_srt(blocks: list[CaptionBlock], want: Iterable[str]) -> str:
     return "\n".join(out)
 
 
+def _ass_escape(text: str) -> str:
+    return text.replace("{", "(").replace("}", ")")
+
+
+def _extract_segments(outcome: Any) -> list[dict[str, Any]]:
+    if outcome is None:
+        return []
+    if isinstance(outcome, list):
+        return outcome
+    if isinstance(outcome, dict):
+        segs = outcome.get("segments")
+        return segs if isinstance(segs, list) else []
+    segs = getattr(outcome, "segments", None)
+    return segs if isinstance(segs, list) else []
+
+
+def _format_kf_spans(
+    spans: list[dict[str, Any]],
+    line_start: float,
+    line_end: float,
+) -> str:
+    """Format word/syllable spans into ASS ``\\kf`` karaoke tags."""
+    line_start_cs = int(round(max(0.0, line_start) * 100))
+    line_end_cs = max(line_start_cs, int(round(max(0.0, line_end) * 100)))
+    cursor_cs = line_start_cs
+    parts: list[str] = []
+
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        tok = str(span.get("word") if span.get("word") is not None else span.get("text") or "")
+        if not tok:
+            continue
+        raw_s = float(span.get("start", line_start))
+        raw_e = float(span.get("end", raw_s))
+        s_cs = min(line_end_cs, max(cursor_cs, int(round(max(0.0, raw_s) * 100))))
+        e_cs = min(line_end_cs, max(s_cs, int(round(max(0.0, raw_e) * 100))))
+        if s_cs > cursor_cs:
+            parts.append(f"{{\\kf{s_cs - cursor_cs}}}")
+        parts.append(f"{{\\kf{e_cs - s_cs}}}{_ass_escape(tok)}")
+        cursor_cs = e_cs
+
+    return "".join(parts)
+
+
 def to_ass(blocks: list[CaptionBlock], want: Iterable[str], font: str = "Noto Sans CJK SC") -> str:
     """ASS — 全部塞进一个 Dialogue（行内 ``\\N``），这样剪映/播放器当成一个块处理。"""
     want = list(want)
@@ -240,6 +285,73 @@ def to_ass(blocks: list[CaptionBlock], want: Iterable[str], font: str = "Noto Sa
             continue
         text = "\\N".join(body).replace("{", "(").replace("}", ")")
         lines.append(f"Dialogue: 0,{ass_ts(b.start)},{ass_ts(b.end)},Default,,0,0,0,,{text}")
+    return "\n".join(lines) + "\n"
+
+
+def to_karaoke_ass(
+    blocks: list[CaptionBlock],
+    want: Iterable[str],
+    outcome: Any = None,
+    font: str = "Noto Sans CJK SC",
+) -> str:
+    """ASS 卡拉 OK 走字导出（``\\kf`` 扫色标签，可直接进 Aegisub 精调/预览）。"""
+    want = list(want)
+    segments = _extract_segments(outcome)
+    header = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        "PlayResX: 1920\n"
+        "PlayResY: 1080\n"
+        "WrapStyle: 0\n"
+        "ScaledBorderAndShadow: yes\n"
+        "\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Default,{font},54,&H0066E0FF,&H00FFFFFF,&H00000000,&H80000000,"
+        "0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1\n"
+        "\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    lines = [header]
+    for i, b in enumerate(blocks):
+        seg = segments[i] if i < len(segments) and isinstance(segments[i], dict) else {}
+        line_dur_cs = max(1, int(round(max(0.0, b.end - b.start) * 100)))
+        track_texts: list[str] = []
+        for key in want:
+            val = {"ja": b.ja, "romaji": b.romaji, "zh": b.zh, "en": b.en}.get(key, "")
+            if not val:
+                continue
+            if key == "ja":
+                words = seg.get("words") if isinstance(seg.get("words"), list) else []
+                kf = _format_kf_spans(words, b.start, b.end) if words else ""
+                track_texts.append(kf or f"{{\\kf{line_dur_cs}}}{_ass_escape(val)}")
+            elif key == "romaji":
+                pron_segs = seg.get("pron_segs") if isinstance(seg.get("pron_segs"), dict) else {}
+                r_spans = pron_segs.get("romaji") if isinstance(pron_segs.get("romaji"), list) else []
+                joined = "".join(
+                    str(s.get("text") if s.get("text") is not None else s.get("word") or "")
+                    for s in r_spans
+                    if isinstance(s, dict)
+                )
+                same_romaji = bool(r_spans) and (
+                    re.sub(r"\s+", "", joined).lower() == re.sub(r"\s+", "", val).lower()
+                )
+                if same_romaji:
+                    kf = _format_kf_spans(r_spans, b.start, b.end)
+                    track_texts.append(kf or f"{{\\k0}}{_ass_escape(val)}")
+                else:
+                    track_texts.append(f"{{\\k0}}{_ass_escape(val)}")
+            else:
+                track_texts.append(f"{{\\k0}}{_ass_escape(val)}")
+        if not track_texts:
+            continue
+        joined_tracks = "\\N".join(track_texts)
+        lines.append(
+            f"Dialogue: 0,{ass_ts(b.start)},{ass_ts(b.end)},Default,,0,0,0,,{joined_tracks}"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -282,6 +394,7 @@ def to_json(blocks: list[CaptionBlock], outcome: Any = None) -> str:
 FORMATS = {
     "srt": (to_srt, "srt"),
     "ass": (to_ass, "ass"),
+    "kass": (to_karaoke_ass, "karaoke.ass"),
     "lrc": (to_lrc, "lrc"),
     "json": (to_json, "json"),
 }

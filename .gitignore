@@ -2,6 +2,8 @@
 .env
 .venv/
 venv/
+.models/
+.agents/
 
 # 运行产物与日志
 gui-error.log

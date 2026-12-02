@@ -147,7 +147,7 @@ def main() -> int:
     check(app.dragdrop_enabled, "Windows 原生文件拖放已加载")
     check(hasattr(app.f_media.entry, "drop_target_register"), "视频输入框已具备拖放接口")
     check(bool(app.f_media.entry.dnd_bind("<<Drop>>")), "视频输入框已绑定文件放下事件")
-    check(len(app.format_chips) == 4, "四个输出格式芯片都在")
+    check(len(app.format_chips) == len(app.fmt_vars) and len(app.format_chips) == 5, "五个输出格式芯片都在")
     check(
         all(str(chip.cget("takefocus")) not in ("", "0", "false") for chip in app.format_chips),
         "输出格式芯片可用键盘聚焦",

@@ -108,6 +108,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         check("引擎工厂", False, str(exc)[:160])
 
+    try:
+        from allegro_lyric_sync.qwen_rescue import find_qwen_model_path, is_qwen_rescue_available
+
+        qwen_path = find_qwen_model_path()
+        qwen_ok = is_qwen_rescue_available()
+        mark = "OK  " if qwen_ok else "可选"
+        detail = str(qwen_path) if qwen_path else "未下载权重或未安装 qwen-asr"
+        print(f"  [{mark}] Qwen3-ForcedAligner-0.6B（低置信行自动兜底，可选）  — {detail}")
+    except Exception as exc:
+        print(f"  [可选] Qwen3-ForcedAligner-0.6B  — {str(exc)[:120]}")
+
     print()
     print("依赖:")
     for mod in ("torch", "librosa", "soundfile", "numpy"):
@@ -166,6 +177,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"{TRACK_LABELS[key]}: {getattr(args, key)}  ({len(lines)} 行，手工覆盖)")
     print(f"轨道   : {' / '.join(tracks)}")
     print(f"深度   : {args.depth or '自动（按行置信度决定）'}")
+    if args.spectral_snap:
+        print("声谱   : 开启字级声谱吸附（实验性）")
+    if args.no_qwen_rescue:
+        print("兜底   : 已关闭 Qwen3 低置信行自动兜底")
     print(f"输出   : {out_dir}  格式: {', '.join(formats)}")
     print()
 
@@ -176,6 +191,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         language="ja",
         min_depth=args.depth,
         with_melody=not args.no_melody,
+        spectral_snap=args.spectral_snap,
+        qwen_rescue=not args.no_qwen_rescue,
     )
 
     blocks, warnings = build_blocks(
@@ -193,7 +210,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     written: list[Path] = []
     for fmt in formats:
         fn, ext = FORMATS[fmt]
-        content = fn(blocks, tracks) if fmt != "json" else fn(blocks, outcome)
+        if fmt == "json":
+            content = fn(blocks, outcome)
+        elif fmt == "kass":
+            content = fn(blocks, tracks, outcome)
+        else:
+            content = fn(blocks, tracks)
         path = out_dir / f"{stem}.{ext}"
         path.write_text(content, encoding="utf-8")
         written.append(path)
@@ -210,6 +232,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"  低置信行   {low}/{len(confs)}" + ("   ← 建议重点校对" if low else ""))
     if outcome.key:
         print(f"  曲调       {outcome.key}")
+    snap_info = outcome.routing.get("spectral_snap")
+    if isinstance(snap_info, dict):
+        print(
+            f"  声谱吸附   {snap_info.get('snapped_boundaries', 0)}/{snap_info.get('total_boundaries', 0)} "
+            f"边界微调（均移 {snap_info.get('mean_shift_ms', 0.0):.1f}ms）"
+        )
+    qwen_info = outcome.routing.get("qwen_rescue")
+    if isinstance(qwen_info, dict) and qwen_info.get("rescued_lines", 0) > 0:
+        print(
+            f"  Qwen3兜底  修正 {qwen_info.get('rescued_lines', 0)}/{qwen_info.get('candidate_lines', 0)} "
+            f"行低置信/回退片段"
+        )
     print("  输出:")
     for p in written:
         print(f"    {p}")
@@ -238,9 +272,18 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     out_dir = Path(args.output).expanduser() if args.output else src.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     for fmt in [f.strip().lower() for f in args.format.split(",") if f.strip()]:
+        if fmt not in FORMATS:
+            print(f"错误：未知格式 {fmt!r}（可用: {', '.join(FORMATS)}）", file=sys.stderr)
+            return 2
         fn, ext = FORMATS[fmt]
+        if fmt == "kass":
+            content = fn(blocks, tracks, payload.get("segments"))
+        elif fmt == "json":
+            content = fn(blocks)
+        else:
+            content = fn(blocks, tracks)
         path = out_dir / f"{src.stem}.{ext}"
-        path.write_text(fn(blocks, tracks), encoding="utf-8")
+        path.write_text(content, encoding="utf-8")
         print(f"  {path}")
     return 0
 
@@ -264,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--zh", help="中文字幕 .txt（一行对应一句）")
     r.add_argument("--en", help="英文字幕 .txt（一行对应一句）")
     r.add_argument("-o", "--output", help="输出目录（默认与媒体同目录）")
-    r.add_argument("-f", "--format", default="srt", help="输出格式，逗号分隔：srt,ass,lrc,json")
+    r.add_argument("-f", "--format", default="srt", help="输出格式，逗号分隔：srt,ass,kass,lrc,json")
     r.add_argument("--tracks", help="字幕轨道与顺序，如 日罗中英 / ja,romaji,zh,en（默认四轨全出）")
     r.add_argument(
         "--depth", choices=("fast", "medium", "heavy"),
@@ -273,6 +316,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--no-melody", action="store_true",
         help="跳过音高/曲调分析。原项目每首都会做，默认保留；只是本地调字幕时想跑快点才用",
+    )
+    r.add_argument(
+        "--spectral-snap", action="store_true",
+        help="启用字级声谱吸附后处理（按人声频段能量谷与频谱突变微调逐字边界，实验性）",
+    )
+    r.add_argument(
+        "--no-qwen-rescue", action="store_true",
+        help="关闭 Qwen3-ForcedAligner 低置信行自动兜底",
     )
     r.set_defaults(func=cmd_run)
 

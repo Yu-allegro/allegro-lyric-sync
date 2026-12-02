@@ -220,7 +220,12 @@ def export_project(
         for fmt, target in zip(project.formats, targets, strict=True):
             _check_cancel(cancel_check)
             fn, _ext = FORMATS[fmt]
-            content = fn(blocks, project.outcome) if fmt == 'json' else fn(blocks, tracks)
+            if fmt == 'json':
+                content = fn(blocks, project.outcome)
+            elif fmt == 'kass':
+                content = fn(blocks, tracks, project.outcome)
+            else:
+                content = fn(blocks, tracks)
             staged.append((_stage_text(target, content), target))
         _check_cancel(cancel_check)
         for stage, target in staged:

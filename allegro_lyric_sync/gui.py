@@ -44,7 +44,13 @@ from allegro_lyric_sync.pipeline import SyncCancelled  # noqa: E402
 from allegro_lyric_sync.project_actions import ProjectActions  # noqa: E402
 from allegro_lyric_sync.project_view import ProjectPreview  # noqa: E402
 from allegro_lyric_sync.ui_theme import COLORS, SPACE, Theme  # noqa: E402
-from allegro_lyric_sync.ui_widgets import BrandHeader, FieldRow, FormatChip, LogView, Section  # noqa: E402
+from allegro_lyric_sync.ui_widgets import (  # noqa: E402
+    BrandHeader,
+    FieldRow,
+    FormatChip,
+    LogView,
+    Section,
+)
 
 DEFAULT_TRACKS = "日罗中英"
 DEPTH_CHOICES = [
@@ -132,10 +138,13 @@ class App(ProjectActions):
         self.fmt_vars = {
             "srt": BooleanVar(value=True),
             "ass": BooleanVar(value=True),
+            "kass": BooleanVar(value=False),
             "lrc": BooleanVar(value=False),
             "json": BooleanVar(value=False),
         }
         self.open_when_done = BooleanVar(value=True)
+        self.spectral_snap = BooleanVar(value=False)
+        self.qwen_rescue = BooleanVar(value=True)
 
         self._build()
         self.dragdrop_enabled = self._setup_dragdrop()
@@ -290,8 +299,9 @@ class App(ProjectActions):
         row3.pack(fill=X, pady=(SPACE["xs"], 0))
         ttk.Label(row3, text="输出格式", style="FieldLabel.TLabel", width=8).pack(side=LEFT)
         self.format_chips: list[FormatChip] = []
-        for key in ("srt", "ass", "lrc", "json"):
-            chip = FormatChip(row3, self.theme, key.upper(), self.fmt_vars[key])
+        for key in ("srt", "ass", "kass", "lrc", "json"):
+            label = "K-ASS" if key == "kass" else key.upper()
+            chip = FormatChip(row3, self.theme, label, self.fmt_vars[key])
             chip.pack(side=LEFT, padx=(SPACE["sm"], 0))
             self.format_chips.append(chip)
         self.formats_hint = ttk.Label(opt.body, text="", style="FieldError.TLabel", anchor="w")
@@ -308,6 +318,16 @@ class App(ProjectActions):
             style="Option.TCheckbutton", cursor="hand2",
         )
         self.open_when_done_check.pack(anchor="w", pady=(SPACE["xs"], 0))
+        self.spectral_snap_check = ttk.Checkbutton(
+            opt.body, text="字级声谱吸附（实验性：微调逐字边界）", variable=self.spectral_snap,
+            style="Option.TCheckbutton", cursor="hand2",
+        )
+        self.spectral_snap_check.pack(anchor="w", pady=(SPACE["xs"], 0))
+        self.qwen_rescue_check = ttk.Checkbutton(
+            opt.body, text="低置信行自动用 Qwen3 兜底", variable=self.qwen_rescue,
+            style="Option.TCheckbutton", cursor="hand2",
+        )
+        self.qwen_rescue_check.pack(anchor="w", pady=(SPACE["xs"], 0))
 
         # 操作、真实阶段进度、日志
         act = ttk.Frame(outer, style="Page.TFrame")
@@ -391,6 +411,8 @@ class App(ProjectActions):
         self.tracks_entry.state([state])
         self.depth_combo.state(["!disabled", "readonly"] if enabled else ["disabled"])
         self.open_when_done_check.state([state])
+        self.spectral_snap_check.state([state])
+        self.qwen_rescue_check.state([state])
         for chip in self.format_chips:
             chip.configure(
                 state="normal" if enabled else "disabled",
@@ -669,6 +691,8 @@ class App(ProjectActions):
                 self._depth_by_label.get(self.depth_combo.get(), "heavy")
             ),
             "formats": [k for k, v in self.fmt_vars.items() if v.get()],
+            "spectral_snap": bool(self.spectral_snap.get()),
+            "qwen_rescue": bool(self.qwen_rescue.get()),
             "project": self.project.clone(),
         }
         self.worker = threading.Thread(target=self._run_worker, args=(args,), daemon=True)
@@ -757,6 +781,8 @@ class App(ProjectActions):
                 language="ja",
                 min_depth=a["depth"],
                 with_melody=True,
+                spectral_snap=bool(a.get("spectral_snap", False)),
+                qwen_rescue=bool(a.get("qwen_rescue", True)),
                 cancel_check=self.cancel.is_set,
                 force_cancel_check=force_cancel.is_set if force_cancel is not None else None,
             )
@@ -785,6 +811,25 @@ class App(ProjectActions):
             if confs:
                 note = "   ← 建议重点校对" if low else ""
                 self.msgq.put(("log", (f"  低置信 {low}/{len(confs)} 行{note}", "INFO")))
+            snap_info = outcome.routing.get("spectral_snap")
+            if isinstance(snap_info, dict):
+                self.msgq.put((
+                    "log",
+                    (
+                        f"  声谱吸附 {snap_info.get('snapped_boundaries', 0)}/{snap_info.get('total_boundaries', 0)} "
+                        f"边界（均移 {snap_info.get('mean_shift_ms', 0.0):.1f}ms）",
+                        "INFO",
+                    ),
+                ))
+            qwen_info = outcome.routing.get("qwen_rescue")
+            if isinstance(qwen_info, dict) and qwen_info.get("rescued_lines", 0) > 0:
+                self.msgq.put((
+                    "log",
+                    (
+                        f"  Qwen3兜底 修正 {qwen_info.get('rescued_lines', 0)}/{qwen_info.get('candidate_lines', 0)} 行",
+                        "INFO",
+                    ),
+                ))
             for p in written:
                 self.msgq.put(("log", (f"  已写出 {p}", "INFO")))
             self.msgq.put(("done", str(outdir)))
