@@ -1,6 +1,6 @@
 [project]
 name = "allegro-lyric-sync"
-version = "0.2.0"
+version = "0.2.1"
 description = "日文歌词强制对齐 → 中日双语时间轴字幕（日/罗/中/英）。by Y.M.Z (Yu-allegro)。"
 authors = [{ name = "Y.M.Z (Yu-allegro)" }]
 requires-python = ">=3.10"

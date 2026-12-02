@@ -5,4 +5,4 @@
 原 ``server/worker.py`` 里的 DB·任务队列·HTTP·下载器那一整套没有搬进来。详见 README。
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

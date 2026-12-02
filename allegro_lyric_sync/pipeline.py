@@ -765,6 +765,16 @@ class LyricSyncPipeline:
 
         self._derive_pron_variants(segments, lang)
 
+        try:
+            from allegro_lyric_sync.word_projection import project_segments_words
+
+            projected = project_segments_words(segments, language=lang)
+            if projected > 0:
+                routing["word_projection_lines"] = projected
+                logger.info("2-pass 逐字投影: %d/%d 行已回填至原文 words", projected, len(segments))
+        except Exception:
+            logger.warning("2-pass 逐字投影失败，保留原 words 时间轴", exc_info=True)
+
         if spectral_snap:
             _check_cancel(cancel_check)
             try:
