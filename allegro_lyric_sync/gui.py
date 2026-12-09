@@ -43,6 +43,7 @@ from allegro_lyric_sync.lyric_tracks import (  # noqa: E402
 from allegro_lyric_sync.pipeline import SyncCancelled  # noqa: E402
 from allegro_lyric_sync.project_actions import ProjectActions  # noqa: E402
 from allegro_lyric_sync.project_view import ProjectPreview  # noqa: E402
+from allegro_lyric_sync.timeline_view import TimelinePanel  # noqa: E402
 from allegro_lyric_sync.ui_theme import COLORS, SPACE, Theme  # noqa: E402
 from allegro_lyric_sync.ui_widgets import (  # noqa: E402
     BrandHeader,
@@ -229,9 +230,10 @@ class App(ProjectActions):
         self.material_page.rowconfigure(0, weight=1)
         self.preview_page = ttk.Frame(self.workspace_tabs, style='Page.TFrame', padding=(0, 10, 0, 0))
         self.preview_page.columnconfigure(0, weight=1)
-        self.preview_page.rowconfigure(0, weight=1)
+        self.preview_page.rowconfigure(0, weight=0)
+        self.preview_page.rowconfigure(1, weight=1)
         self.workspace_tabs.add(self.material_page, text='素材与输出')
-        self.workspace_tabs.add(self.preview_page, text='逐行核对')
+        self.workspace_tabs.add(self.preview_page, text='核对与调轴')
 
         # 左卡：输入素材
         src = Section(self.material_page, self.theme, "素材轨道", "日文对齐 · 罗中英可分别导入", tone="pink")
@@ -366,8 +368,23 @@ class App(ProjectActions):
         self.elapsed_label = ttk.Label(prog, text="", style="Status.TLabel", width=7, anchor="e")
         self.elapsed_label.grid(row=0, column=2, sticky="e")
 
-        self.preview = ProjectPreview(self.preview_page, self.theme, self._edit_row)
-        self.preview.grid(row=0, column=0, sticky='nsew')
+        self.timeline = TimelinePanel(
+            self.preview_page,
+            self.theme,
+            on_select=self._on_timeline_select,
+            on_commit_timing=self._apply_timing_change,
+            on_fill_selected_gaps=self._fill_selected_gaps,
+            on_open_gap_fill=self._open_gap_fill,
+            on_open_shift=self._open_shift_timing,
+            on_undo=self._undo_timing,
+            on_redo=self._redo_timing,
+        )
+        self.timeline.grid(row=0, column=0, sticky='ew', pady=(0, SPACE['sm']))
+        self.timeline.grid_remove()
+        self.preview = ProjectPreview(
+            self.preview_page, self.theme, self._edit_row, on_select=self._on_table_select
+        )
+        self.preview.grid(row=1, column=0, sticky='nsew')
         details = ttk.Frame(act, style='Page.TFrame')
         details.grid(row=3, column=0, sticky='ew', pady=(4, 0))
         self.check_btn = self.theme.button(details, '检查素材', self._check_inputs, 'ghost')
@@ -700,6 +717,8 @@ class App(ProjectActions):
 
     def _request_cancel(self) -> None:
         if not (self.worker and self.worker.is_alive()):
+            if hasattr(self, "timeline"):
+                self.timeline.stop_playback()
             return
         if not self.cancel.is_set():
             self.cancel.set()
@@ -721,6 +740,8 @@ class App(ProjectActions):
     def _on_close(self) -> None:
         if not self._busy() and not (self.worker and self.worker.is_alive()):
             if self._confirm_discard():
+                if hasattr(self, "timeline"):
+                    self.timeline.close_audio()
                 self.root.destroy()
             return
         from tkinter import messagebox
@@ -865,10 +886,12 @@ class App(ProjectActions):
                     self.log.write(text, level)
                     self._advance_stage(text)
                 elif kind == "result":
+                    self._timing_history.clear()
+                    self._timing_note = ""
                     self.project = payload
                     self.project_dirty = True
-                    self.preview.show(self.project)
-                    self._update_project_title()
+                    self._render_project()
+                    self.timeline.load_media_async(self.project.paths["media"])
                 elif kind == "done":
                     self._finish("完成", ok=True)
                     if self.open_when_done.get() and not self._close_when_finished:

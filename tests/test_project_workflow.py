@@ -12,6 +12,7 @@ from allegro_lyric_sync.gui import App
 from allegro_lyric_sync.pipeline import SyncOutcome
 from allegro_lyric_sync.project import LyricProject, load_project
 from allegro_lyric_sync.project_view import RowEditor
+from allegro_lyric_sync.timeline_view import GapFillDialog, ShiftTimingDialog
 
 
 @pytest.fixture(scope='module')
@@ -226,3 +227,153 @@ def test_missing_output_directory_can_be_replaced(app, aligned, tmp_path, monkey
     assert (tmp_path/'missing.srt').is_file()
     assert app.project.outdir == str(tmp_path)
     assert app.project_dirty
+
+
+def _find_button(widget, text):
+    for child in widget.winfo_children():
+        if child.winfo_class() == 'TButton' and child.cget('text') == text:
+            return child
+        found = _find_button(child, text)
+        if found is not None:
+            return found
+    return None
+
+
+def test_timeline_nudge_undo_redo_and_export(app, aligned, tmp_path, monkeypatch):
+    app._adopt_project(aligned)
+    app.preview.select_row(0)
+    app.timeline.select_index(0)
+    app.timeline.nudge_selected(end_delta=0.25)
+    assert app.project.outcome.segments[0]['end'] == 2.25
+    assert app.project_dirty
+
+    app._undo_timing()
+    assert app.project.outcome.segments[0]['end'] == 2.0
+
+    app._redo_timing()
+    assert app.project.outcome.segments[0]['end'] == 2.25
+
+    monkeypatch.setattr('allegro_lyric_sync.job_process.sync_file_isolated', lambda *a, **k: pytest.fail('inference invoked'))
+    app._primary_action()
+    srt = (tmp_path/'missing.srt').read_text(encoding='utf-8')
+    assert '00:00:01,000 --> 00:00:02,250' in srt
+
+
+def test_gap_fill_dialog_fills_short_gap_and_preserves_long_break(app, tmp_path, monkeypatch):
+    project = LyricProject(outdir=str(tmp_path), formats=['srt'], open_when_done=False)
+    project.paths['media'] = str(tmp_path/'missing.mp4')
+    project.texts['ja'] = ['星', '歌', '夜']
+    project.texts['zh'] = ['星星', '歌声', '夜晚']
+    project.accept_alignment(SyncOutcome(
+        segments=[
+            dict(text='星', start=1.0, end=2.0, confidence=0.8),
+            dict(text='歌', start=2.3, end=3.0, confidence=0.8),
+            dict(text='夜', start=6.0, end=7.0, confidence=0.8),
+        ],
+        depth='heavy', engine='owsm', alignment_text='heavy',
+    ))
+    app._adopt_project(project)
+    app._open_gap_fill()
+    dlg = next(w for w in app.root.winfo_children() if isinstance(w, GapFillDialog))
+    assert '预计填补 1 处空隙' in dlg.preview_label.cget('text')
+    _find_button(dlg, '应用填充').invoke()
+
+    assert app.project.outcome.segments[0]['end'] == 2.3
+    assert app.project.outcome.segments[1]['end'] == 3.0
+
+    monkeypatch.setattr('allegro_lyric_sync.job_process.sync_file_isolated', lambda *a, **k: pytest.fail('inference invoked'))
+    app._primary_action()
+    srt = (tmp_path/'missing.srt').read_text(encoding='utf-8')
+    assert '00:00:01,000 --> 00:00:02,300' in srt
+
+    app._undo_timing()
+    assert app.project.outcome.segments[0]['end'] == 2.0
+
+
+def test_shift_dialog_and_row_editor_timing_update(app, aligned):
+    app._adopt_project(aligned)
+    app._open_shift_timing()
+    dlg = next(w for w in app.root.winfo_children() if isinstance(w, ShiftTimingDialog))
+    dlg.offset_ms_var.set('100')
+    _find_button(dlg, '应用偏移').invoke()
+    assert app.project.outcome.segments[0]['start'] == 1.1
+    assert app.project.outcome.segments[1]['start'] == 3.1
+
+    app._edit_row(0)
+    editor = next(w for w in app.root.winfo_children() if isinstance(w, RowEditor))
+    editor.start_var.set('00:01.250')
+    editor.end_var.set('00:02.400')
+    _find_button(editor, '应用').invoke()
+    assert app.project.outcome.segments[0]['start'] == 1.25
+    assert app.project.outcome.segments[0]['end'] == 2.4
+
+
+def test_running_job_locks_timeline_controls(app, aligned):
+    app._adopt_project(aligned)
+    app._job_active = True
+    app._project_controls_enabled(False)
+    assert app.timeline.gap_fill_btn.instate(['disabled'])
+    assert app.timeline.fill_selected_btn.instate(['disabled'])
+    assert app.timeline.shift_btn.instate(['disabled'])
+
+
+def test_multiselect_one_click_fill_selected_gaps_and_export(app, tmp_path, monkeypatch):
+    project = LyricProject(outdir=str(tmp_path), formats=['srt'], open_when_done=False)
+    project.paths['media'] = str(tmp_path / 'missing.mp4')
+    project.texts['ja'] = ['星', '歌', '夜', '朝']
+    project.texts['zh'] = ['星星', '歌声', '夜晚', '清晨']
+    project.accept_alignment(SyncOutcome(
+        segments=[
+            dict(text='星', start=1.0, end=2.0, confidence=0.8),
+            dict(text='歌', start=2.4, end=3.0, confidence=0.8),
+            dict(text='夜', start=3.8, end=4.5, confidence=0.8),
+            dict(text='朝', start=5.5, end=6.5, confidence=0.8),
+        ],
+        depth='heavy', engine='owsm', alignment_text='heavy',
+    ))
+    app._adopt_project(project)
+    app.preview.select_rows([0, 1, 2], primary=0)
+    app._on_table_select([0, 1, 2], 0)
+    assert '填充选中空隙（2处）' == app.timeline.fill_selected_btn.cget('text')
+    app.timeline.fill_selected_btn.invoke()
+
+    # Rows 0->1 and 1->2 filled seamlessly; row 2->3 outside selection stays untouched.
+    assert app.project.outcome.segments[0]['end'] == 2.4
+    assert app.project.outcome.segments[1]['end'] == 3.8
+    assert app.project.outcome.segments[2]['end'] == 4.5
+    assert app.preview.selected_indices() == [0, 1, 2]
+
+    monkeypatch.setattr('allegro_lyric_sync.job_process.sync_file_isolated', lambda *a, **k: pytest.fail('inference invoked'))
+    app._primary_action()
+    srt = (tmp_path / 'missing.srt').read_text(encoding='utf-8')
+    assert '00:00:01,000 --> 00:00:02,400' in srt
+    assert '00:00:02,400 --> 00:00:03,800' in srt
+    assert '00:00:03,800 --> 00:00:04,500' in srt
+
+    app._undo_timing()
+    assert app.project.outcome.segments[0]['end'] == 2.0
+    assert app.project.outcome.segments[1]['end'] == 3.0
+
+
+def test_gap_fill_dialog_defaults_to_selected_scope_on_multiselect(app, tmp_path):
+    project = LyricProject(outdir=str(tmp_path), formats=['srt'], open_when_done=False)
+    project.paths['media'] = str(tmp_path / 'missing.mp4')
+    project.texts['ja'] = ['星', '歌', '夜']
+    project.texts['zh'] = ['星星', '歌声', '夜晚']
+    project.accept_alignment(SyncOutcome(
+        segments=[
+            dict(text='星', start=1.0, end=2.0, confidence=0.8),
+            dict(text='歌', start=3.2, end=4.0, confidence=0.8),
+            dict(text='夜', start=5.0, end=6.0, confidence=0.8),
+        ],
+        depth='heavy', engine='owsm', alignment_text='heavy',
+    ))
+    app._adopt_project(project)
+    app.preview.select_rows([0, 1], primary=0)
+    app._open_gap_fill()
+    dlg = next(w for w in app.root.winfo_children() if isinstance(w, GapFillDialog))
+    assert dlg.scope_var.get() == 'selected'
+    assert '预计填补 1 处空隙' in dlg.preview_label.cget('text')
+    _find_button(dlg, '应用填充').invoke()
+    assert app.project.outcome.segments[0]['end'] == 3.2
+    assert app.project.outcome.segments[1]['end'] == 4.0

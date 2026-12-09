@@ -257,6 +257,38 @@ class Theme:
                         ("disabled", c["bg"])],
             foreground=[("active", c["accent_active"]), ("disabled", c["fg_muted"])],
         )
+        style.configure(
+            "Tool.TButton",
+            background=c["surface"], foreground=c["fg"], bordercolor=c["border_strong"],
+            lightcolor=c["surface"], darkcolor=c["surface"], focuscolor=c["focus_ring"],
+            padding=(7, 3), font=f["caption"], relief="flat",
+        )
+        style.map(
+            "Tool.TButton",
+            background=[("pressed", c["accent_soft_hover"]), ("active", c["accent_soft"]),
+                        ("disabled", c["surface_alt"])],
+            foreground=[("active", c["accent_active"]), ("disabled", c["fg_muted"])],
+            bordercolor=[("active", c["accent"]), ("focus", c["focus_ring"]),
+                         ("disabled", c["border"])],
+            lightcolor=[("active", c["accent_soft"]), ("pressed", c["accent_soft_hover"])],
+            darkcolor=[("active", c["accent_soft"]), ("pressed", c["accent_soft_hover"])],
+        )
+        style.configure(
+            "AccentSoft.TButton",
+            background=c["accent_soft"], foreground=c["accent_active"], bordercolor=c["accent"],
+            lightcolor=c["accent_soft"], darkcolor=c["accent_soft"], focuscolor=c["focus_ring"],
+            padding=(10, 4), font=f["label"], relief="flat",
+        )
+        style.map(
+            "AccentSoft.TButton",
+            background=[("pressed", c["accent_soft_hover"]), ("active", c["accent_soft_hover"]),
+                        ("disabled", c["surface_alt"])],
+            foreground=[("disabled", c["fg_muted"])],
+            bordercolor=[("active", c["accent_hover"]), ("focus", c["focus_ring"]),
+                         ("disabled", c["border"])],
+            lightcolor=[("active", c["accent_soft_hover"]), ("disabled", c["surface_alt"])],
+            darkcolor=[("active", c["accent_soft_hover"]), ("disabled", c["surface_alt"])],
+        )
 
         # 原生勾选框仍用于「完成后打开目录」；格式选择另由 FormatChip 呈现。
         style.configure(
@@ -307,6 +339,7 @@ class Theme:
         style = {
             "primary": "Primary.TButton", "secondary": "Secondary.TButton",
             "ghost": "Ghost.TButton", "stop": "Stop.TButton",
+            "tool": "Tool.TButton", "accent_soft": "AccentSoft.TButton",
         }[kind]
         btn = ttk.Button(parent, text=text, command=command, style=style, **kw)
         btn.configure(cursor="hand2")
@@ -335,6 +368,7 @@ def check_contrast(verbose: bool = True) -> list[tuple[str, float, bool]]:
         ("正文 / 窗口底", COLORS["fg"], COLORS["bg"], 4.5),
         ("次要文字 / 窗口底", COLORS["fg_secondary"], COLORS["bg"], 4.5),
         ("主按钮文字 / 强调色", COLORS["fg_on_accent"], COLORS["accent"], 4.5),
+        ("柔紫强调按钮 / 浅紫底", COLORS["accent_active"], COLORS["accent_soft"], 4.5),
         ("危险文字 / 卡片面", COLORS["danger"], COLORS["surface"], 4.5),
         ("危险文字 / 危险浅底", COLORS["danger"], COLORS["danger_soft"], 4.5),
         ("成功文字 / 成功浅底", COLORS["success"], COLORS["success_soft"], 4.5),

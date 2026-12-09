@@ -1,12 +1,26 @@
 """Project workflow actions for the Tk app; computation stays in job_process."""
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
 from allegro_lyric_sync.lyric_tracks import read_track_lines
-from allegro_lyric_sync.project import PATH_KEYS, LyricProject, export_project, load_project, save_project
+from allegro_lyric_sync.project import (
+    PATH_KEYS,
+    LyricProject,
+    export_project,
+    load_project,
+    save_project,
+)
 from allegro_lyric_sync.project_view import RowEditor
+from allegro_lyric_sync.timeline_view import GapFillDialog, ShiftTimingDialog
+from allegro_lyric_sync.timing_edit import (
+    TimingHistory,
+    fill_text_gaps,
+    format_index_range,
+    update_segment_timing,
+)
 
 
 class ProjectActions:
@@ -20,6 +34,8 @@ class ProjectActions:
         self._log_animation = None
         self._form_visible = True
         self._job_active = False
+        self._timing_history = TimingHistory()
+        self._timing_note = ''
 
     def _watch_project(self):
         for key in (*PATH_KEYS, 'tracks', 'depth', 'outdir', 'open_when_done'):
@@ -28,6 +44,12 @@ class ProjectActions:
             variable.trace_add('write', self._project_changed)
         self.root.bind('<Control-s>', lambda event: self._save_project())
         self.root.bind('<Control-o>', lambda event: self._open_project())
+        self.root.bind('<Control-z>', self._on_undo_shortcut)
+        self.root.bind('<Control-y>', self._on_redo_shortcut)
+        self.root.bind('<Control-Shift-Z>', self._on_redo_shortcut)
+        self.root.bind('<space>', self._on_space_shortcut)
+        self.root.bind('<bracketleft>', self._on_align_start_shortcut)
+        self.root.bind('<bracketright>', self._on_align_end_shortcut)
         self._render_project()
 
     def _busy(self):
@@ -111,11 +133,179 @@ class ProjectActions:
         self.run_btn.state(['disabled'] if self._busy() else ['!disabled'])
         self.realign_btn.state(['!disabled'] if self.project.outcome and not self._busy() else ['disabled'])
         self.preview.locked = self._busy()
+        if hasattr(self, 'timeline'):
+            if valid:
+                self.timeline.grid()
+            else:
+                self.timeline.grid_remove()
+            self.timeline.set_project(self.project)
+            self.timeline.select_indices(
+                self.preview.selected_indices(),
+                self.preview.selected_index(),
+                ensure_visible=False,
+            )
+            self.timeline.update_history_buttons(
+                self._timing_history.can_undo,
+                self._timing_history.can_redo,
+                self._timing_history.undo_label,
+                self._timing_history.redo_label,
+            )
         if self.project.outcome:
-            note = self.project.reuse_error() or '时间轴可复用 · 修改译文后可直接重新导出'
+            note = (
+                self.project.reuse_error()
+                or self._timing_note
+                or '时间轴可复用 · 可直接调轴、填补空隙或重新导出'
+            )
         else:
             note = '先核对歌词，再开始打轴'
         self.project_note.configure(text=note)
+
+    def _is_text_input_focused(self) -> bool:
+        focus = self.root.focus_get()
+        if focus is None:
+            return False
+        if focus.winfo_toplevel() is not self.root:
+            return True
+        return focus.winfo_class() in ('Entry', 'TEntry', 'Text', 'TCombobox', 'Spinbox', 'TSpinbox')
+
+    def _on_preview_tab(self) -> bool:
+        return hasattr(self, 'workspace_tabs') and self.workspace_tabs.select() == str(self.preview_page)
+
+    def _on_undo_shortcut(self, _event=None):
+        if not self._busy() and self._on_preview_tab() and not self._is_text_input_focused():
+            self._undo_timing()
+            return 'break'
+        return None
+
+    def _on_redo_shortcut(self, _event=None):
+        if not self._busy() and self._on_preview_tab() and not self._is_text_input_focused():
+            self._redo_timing()
+            return 'break'
+        return None
+
+    def _on_space_shortcut(self, _event=None):
+        if not self._busy() and self._on_preview_tab() and not self._is_text_input_focused():
+            self.timeline.toggle_play_selected()
+            return 'break'
+        return None
+
+    def _on_align_start_shortcut(self, _event=None):
+        if not self._busy() and self._on_preview_tab() and not self._is_text_input_focused():
+            self.timeline.align_start_to_playhead()
+            return 'break'
+        return None
+
+    def _on_align_end_shortcut(self, _event=None):
+        if not self._busy() and self._on_preview_tab() and not self._is_text_input_focused():
+            self.timeline.align_end_to_playhead()
+            return 'break'
+        return None
+
+    def _on_table_select(self, indices: list[int], primary: int | None) -> None:
+        if hasattr(self, 'timeline'):
+            self.timeline.select_indices(indices, primary, ensure_visible=True)
+
+    def _on_timeline_select(self, indices: list[int], primary: int | None) -> None:
+        self.preview.select_rows(indices, primary=primary)
+
+    def _apply_timing_change(
+        self,
+        label: str,
+        new_segments: list[dict],
+        before_segments: list[dict] | None = None,
+    ) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+        before = before_segments if before_segments is not None else self.project.outcome.segments
+        if new_segments == before:
+            return
+        self._timing_history.push(label, before)
+        self.project.outcome.segments = copy.deepcopy(new_segments)
+        self.project_dirty = True
+        self._timing_note = f'已应用：{label}（可 Ctrl+Z 撤销）'
+        self._render_project()
+
+    def _undo_timing(self) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+        restored = self._timing_history.undo(self.project.outcome.segments)
+        if restored is None:
+            return
+        label, segments = restored
+        self.project.outcome.segments = segments
+        self.project_dirty = True
+        self._timing_note = f'已撤销：{label}'
+        self._render_project()
+        self._set_status(f'已撤销：{label}', 'idle')
+
+    def _redo_timing(self) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+        restored = self._timing_history.redo(self.project.outcome.segments)
+        if restored is None:
+            return
+        label, segments = restored
+        self.project.outcome.segments = segments
+        self.project_dirty = True
+        self._timing_note = f'已重做：{label}'
+        self._render_project()
+        self._set_status(f'已重做：{label}', 'idle')
+
+    def _fill_selected_gaps(self) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+        selected = self.preview.selected_indices()
+        if len(selected) < 2:
+            self._open_gap_fill()
+            return
+        new_segs, report = fill_text_gaps(
+            self.project.outcome.segments,
+            max_gap=None,
+            keep_gap=0.0,
+            indices=selected,
+        )
+        if report.filled_count <= 0:
+            self._timing_note = '所选字幕行之间没有可填充的相邻空隙'
+            self.project_note.configure(text=self._timing_note)
+            self._set_status('无需填充', 'idle')
+            return
+        label = f'填充选中空隙（{format_index_range(selected)}，{report.filled_count} 处）'
+        self._apply_timing_change(label, new_segs)
+        self._set_status(f'已填充 {report.filled_count} 处空隙', 'success')
+
+    def _open_gap_fill(self) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+
+        def on_apply(new_segs, label, _report):
+            self._apply_timing_change(label, new_segs)
+            self._set_status(label, 'success')
+
+        GapFillDialog(
+            self.root,
+            self.theme,
+            self.project.outcome.segments,
+            self.preview.selected_index(),
+            on_apply,
+            selected_indices=self.preview.selected_indices(),
+        )
+
+    def _open_shift_timing(self) -> None:
+        if self._busy() or self.project.outcome is None or self.project.reuse_error():
+            return
+
+        def on_apply(new_segs, label):
+            self._apply_timing_change(label, new_segs)
+            self._set_status(label, 'success')
+
+        ShiftTimingDialog(
+            self.root,
+            self.theme,
+            self.project.outcome.segments,
+            self.preview.selected_index(),
+            on_apply,
+            selected_indices=self.preview.selected_indices(),
+        )
 
     def _update_project_title(self):
         title = self.project_path.name if self.project_path else '未命名工程'
@@ -134,6 +324,22 @@ class ProjectActions:
 
         def apply(values):
             n = len(self.project.texts['ja'])
+            new_start = values.pop('start', None)
+            new_end = values.pop('end', None)
+            if new_start is not None and new_end is not None and self.project.outcome and not self.project.reuse_error():
+                before = copy.deepcopy(self.project.outcome.segments)
+                updated = update_segment_timing(
+                    self.project.outcome.segments,
+                    index,
+                    new_start,
+                    new_end,
+                    prevent_overlap=False,
+                    strict=True,
+                )
+                if updated != before:
+                    self._timing_history.push('编辑本行时间', before)
+                    self.project.outcome.segments = updated
+                    self._timing_note = '已更新本行时间（可 Ctrl+Z 撤销）'
             for key, value in values.items():
                 if self.project.texts[key] is None:
                     if not value:
@@ -222,8 +428,15 @@ class ProjectActions:
                 field.set_error('')
         finally:
             self._syncing_project = False
+        self._timing_history.clear()
+        self._timing_note = ''
         self.preview.only_low.set(False)
         self._render_project()
+        if hasattr(self, 'timeline'):
+            if not project.reuse_error():
+                self.timeline.load_media_async(project.paths['media'])
+            else:
+                self.timeline.load_media_async('')
         if project.outcome:
             self._toggle_form(False)
         self.progress.configure(value=100 if not project.reuse_error() else 0)
@@ -325,5 +538,9 @@ class ProjectActions:
             button.state(['!disabled'] if enabled else ['disabled'])
         self.preview.locked = not enabled
         self.preview.edit_button.state(['!disabled'] if enabled else ['disabled'])
+        if hasattr(self, 'timeline'):
+            self.timeline.set_locked(not enabled)
+            if not enabled:
+                self.timeline.close_audio()
         if enabled:
             self._render_project()
