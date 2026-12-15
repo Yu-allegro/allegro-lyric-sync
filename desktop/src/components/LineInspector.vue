@@ -69,13 +69,13 @@ const durationLabel = computed(() => {
 <template>
   <aside
     v-if="activeIdx !== null && activeSeg"
-    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 flex flex-col gap-3"
+    class="studio-card studio-card-dense px-4.5 py-3.5 flex flex-col gap-3"
     aria-label="当前行详情编辑"
   >
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
         <span
-          class="inline-flex items-center rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--accent)] tabular-nums"
+          class="inline-flex items-center rounded-full bg-[var(--accent-soft)] border border-white/85 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--accent-active)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
         >
           第 {{ activeIdx + 1 }} 行
         </span>
@@ -84,7 +84,7 @@ const durationLabel = computed(() => {
         </span>
         <span
           v-if="store.isLowConfidence(activeIdx)"
-          class="inline-flex items-center gap-1 rounded-full bg-[var(--warning-soft)] border border-[#ebd7a4] px-2 py-0.5 text-[11.5px] font-medium text-[var(--warning)]"
+          class="inline-flex items-center gap-1 rounded-full bg-[var(--warning-soft)] border border-[var(--warning-border)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--warning)]"
           title="模型对齐置信度较低，建议结合音频波形复核"
         >
           <AlertTriangle class="h-3 w-3" />
@@ -101,7 +101,7 @@ const durationLabel = computed(() => {
           v-model="startDraft"
           type="text"
           aria-label="当前行开始时间"
-          class="w-[98px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[12.5px] tabular-nums focus:border-[var(--accent)]"
+          class="studio-input w-[98px] rounded-xl px-2.5 py-1 text-[12.5px] tabular-nums"
           @keydown.enter.prevent="applyTimingInputs"
         />
         <span class="text-[var(--fg-muted)]">→</span>
@@ -109,18 +109,18 @@ const durationLabel = computed(() => {
           v-model="endDraft"
           type="text"
           aria-label="当前行结束时间"
-          class="w-[98px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[12.5px] tabular-nums focus:border-[var(--accent)]"
+          class="studio-input w-[98px] rounded-xl px-2.5 py-1 text-[12.5px] tabular-nums"
           @keydown.enter.prevent="applyTimingInputs"
         />
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-alt)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] transition-colors cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
           @click="applyTimingInputs"
         >
           <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
           应用时间
         </button>
-        <span class="text-[12px] text-[var(--fg-muted)] tabular-nums">
+        <span class="lg-well rounded-full px-2.5 py-0.5 text-[12px] text-[var(--fg-secondary)] tabular-nums">
           时长 {{ durationLabel }}
         </span>
       </div>
@@ -139,7 +139,7 @@ const durationLabel = computed(() => {
           type="text"
           :value="romajiValue"
           :placeholder="autoRomajiHint"
-          class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] focus:border-[var(--accent)]"
+          class="studio-input w-full rounded-xl px-3 py-1.5 text-[13px]"
           @input="store.updateRowText(activeIdx, 'romaji', ($event.target as HTMLInputElement).value)"
         />
       </label>
@@ -152,7 +152,7 @@ const durationLabel = computed(() => {
           type="text"
           :value="zhValue"
           placeholder="输入或导入中文译文…"
-          class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] focus:border-[var(--accent)]"
+          class="studio-input w-full rounded-xl px-3 py-1.5 text-[13px]"
           @input="store.updateRowText(activeIdx, 'zh', ($event.target as HTMLInputElement).value)"
         />
       </label>
@@ -165,7 +165,7 @@ const durationLabel = computed(() => {
           type="text"
           :value="enValue"
           placeholder="输入或导入英文译文…"
-          class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] focus:border-[var(--accent)]"
+          class="studio-input w-full rounded-xl px-3 py-1.5 text-[13px]"
           @input="store.updateRowText(activeIdx, 'en', ($event.target as HTMLInputElement).value)"
         />
       </label>

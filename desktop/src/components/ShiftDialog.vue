@@ -92,10 +92,10 @@ function confirmApply() {
     aria-labelledby="shift-title"
     @close="onDialogClose"
   >
-    <div class="p-5 flex flex-col gap-4">
+    <div class="p-6 flex flex-col gap-4">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="shift-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="shift-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             整体时间偏移
           </h1>
           <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
@@ -105,7 +105,7 @@ function confirmApply() {
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -115,12 +115,12 @@ function confirmApply() {
       <fieldset class="space-y-1.5">
         <legend class="text-[12.5px] font-semibold text-[var(--fg)]">作用范围</legend>
         <div class="grid grid-cols-3 gap-2 text-[12.5px]">
-          <label class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]">
+          <label class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]">
             <input v-model="scope" type="radio" value="all" class="accent-[var(--accent)]" />
             <span>全部行</span>
           </label>
           <label
-            class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+            class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
             :class="{ 'opacity-45 pointer-events-none': store.activeIndex === null }"
           >
             <input
@@ -133,7 +133,7 @@ function confirmApply() {
             <span>当前行起</span>
           </label>
           <label
-            class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+            class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
             :class="{ 'opacity-45 pointer-events-none': store.selectedIndices.length === 0 }"
           >
             <input
@@ -157,7 +157,7 @@ function confirmApply() {
               type="number"
               step="50"
               autofocus
-              class="w-28 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-right tabular-nums"
+              class="studio-input w-28 rounded-xl px-2.5 py-1 text-right tabular-nums"
             />
             毫秒
           </span>
@@ -168,7 +168,7 @@ function confirmApply() {
             v-for="preset in [-500, -200, -100, -50, 50, 100, 200, 500]"
             :key="preset"
             type="button"
-            class="rounded-md border border-[var(--border-strong)] bg-[var(--surface-alt)] px-2 py-0.5 text-[12px] hover:bg-[var(--accent-soft)] tabular-nums cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-3 py-0.5 text-[12px] tabular-nums cursor-pointer"
             @click="deltaMs += preset"
           >
             {{ preset > 0 ? `+${preset}` : preset }}ms
@@ -178,7 +178,7 @@ function confirmApply() {
 
       <div
         v-if="targetRangeSummary"
-        class="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3.5 py-2.5 text-[12px] text-[var(--fg-secondary)] tabular-nums"
+        class="lg-well rounded-2xl px-3.5 py-2.5 text-[12px] text-[var(--fg-secondary)] tabular-nums"
       >
         {{ targetRangeSummary }}
       </div>
@@ -186,7 +186,7 @@ function confirmApply() {
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
-          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
           @click="closeDialog"
         >
           取消
@@ -194,7 +194,7 @@ function confirmApply() {
         <button
           type="button"
           :disabled="deltaMs === 0"
-          class="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-primary-glass rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
           @click="confirmApply"
         >
           应用偏移

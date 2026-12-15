@@ -143,16 +143,19 @@ function drawCanvas() {
   ctx.fillStyle = '#FFFFFF'
   ctx.fillRect(0, 0, cssW, CANVAS_H)
 
-  // Ruler strip
-  ctx.fillStyle = '#F5EFFA'
+  // Ruler strip with subtle Luka sakura gradient
+  const rulerGrad = ctx.createLinearGradient(0, 0, 0, RULER_H)
+  rulerGrad.addColorStop(0, '#FFF3F7')
+  rulerGrad.addColorStop(1, '#FFE6EE')
+  ctx.fillStyle = rulerGrad
   ctx.fillRect(0, 0, cssW, RULER_H)
 
   // Track strip
-  ctx.fillStyle = '#FBF8FC'
+  ctx.fillStyle = '#FFF8FA'
   ctx.fillRect(0, TRACK_TOP - 2, cssW, TRACK_BOT - TRACK_TOP + 6)
 
   // Horizontal dividers
-  ctx.strokeStyle = '#E5DCE9'
+  ctx.strokeStyle = '#EED3DC'
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.moveTo(0, RULER_H + 0.5)
@@ -166,25 +169,40 @@ function drawCanvas() {
   const step = pickTickStep(pxPerSec.value)
   const firstTick = Math.floor(visibleStart / step) * step
 
-  // Grid lines & ruler ticks
+  // Grid lines & ruler ticks (major + minor sub-ticks)
   ctx.font = '11px "Cascadia Mono", Consolas, monospace'
   ctx.textBaseline = 'middle'
   for (let t = firstTick; t <= visibleEnd + step; t += step) {
     const x = timeToX(t)
+    const halfX = timeToX(t + step * 0.5)
+    if (halfX >= -1 && halfX <= cssW + 1 && step * pxPerSec.value >= 56) {
+      ctx.strokeStyle = '#FBEFF3'
+      ctx.beginPath()
+      ctx.moveTo(Math.round(halfX) + 0.5, RULER_H)
+      ctx.lineTo(Math.round(halfX) + 0.5, CANVAS_H)
+      ctx.stroke()
+
+      ctx.strokeStyle = '#E5C5D0'
+      ctx.beginPath()
+      ctx.moveTo(Math.round(halfX) + 0.5, RULER_H - 3)
+      ctx.lineTo(Math.round(halfX) + 0.5, RULER_H)
+      ctx.stroke()
+    }
+
     if (x < -1 || x > cssW + 1) continue
-    ctx.strokeStyle = '#EFE8F3'
+    ctx.strokeStyle = '#F6E3EA'
     ctx.beginPath()
     ctx.moveTo(Math.round(x) + 0.5, RULER_H)
     ctx.lineTo(Math.round(x) + 0.5, CANVAS_H)
     ctx.stroke()
 
-    ctx.strokeStyle = '#BEB2C5'
+    ctx.strokeStyle = '#D1ABB8'
     ctx.beginPath()
     ctx.moveTo(Math.round(x) + 0.5, RULER_H - 6)
     ctx.lineTo(Math.round(x) + 0.5, RULER_H)
     ctx.stroke()
 
-    ctx.fillStyle = '#655B6F'
+    ctx.fillStyle = '#684B58'
     ctx.fillText(formatRulerTick(t), x + 4, RULER_H / 2)
   }
 
@@ -192,7 +210,7 @@ function drawCanvas() {
   const wf = store.waveform
   const waveMid = (WAVE_TOP + WAVE_BOT) / 2
   const waveHalf = (WAVE_BOT - WAVE_TOP) / 2 - 2
-  ctx.strokeStyle = '#EDE6F2'
+  ctx.strokeStyle = '#F4DFE6'
   ctx.beginPath()
   ctx.moveTo(0, waveMid)
   ctx.lineTo(cssW, waveMid)
@@ -201,6 +219,16 @@ function drawCanvas() {
   if (wf && wf.peaks.length > 0) {
     const ph = store.playhead
     const stepPx = Math.max(2, Math.min(4, pxPerSec.value * wf.binSec))
+    const playedGrad = ctx.createLinearGradient(0, WAVE_TOP, 0, WAVE_BOT)
+    playedGrad.addColorStop(0, '#BF3F6B')
+    playedGrad.addColorStop(0.5, '#E67399')
+    playedGrad.addColorStop(1, '#BF3F6B')
+
+    const unplayedGrad = ctx.createLinearGradient(0, WAVE_TOP, 0, WAVE_BOT)
+    unplayedGrad.addColorStop(0, '#F7B0C4')
+    unplayedGrad.addColorStop(0.5, '#FFCBD9')
+    unplayedGrad.addColorStop(1, '#F7B0C4')
+
     for (let px = 0; px < cssW; px += stepPx) {
       const t0 = xToTime(px)
       const t1 = xToTime(px + stepPx)
@@ -212,11 +240,14 @@ function drawCanvas() {
         if (wf.peaks[b] > peak) peak = wf.peaks[b]
       }
       const h = Math.max(1.5, peak * waveHalf)
-      ctx.fillStyle = t0 <= ph ? '#7653C6' : '#CBBBE8'
-      ctx.fillRect(px, waveMid - h, Math.max(1.5, stepPx - 0.8), h * 2)
+      const barW = Math.max(1.5, stepPx - 0.8)
+      ctx.fillStyle = t0 <= ph ? playedGrad : unplayedGrad
+      ctx.beginPath()
+      ctx.roundRect(px, waveMid - h, barW, h * 2, Math.min(1.5, barW / 2))
+      ctx.fill()
     }
   } else {
-    ctx.fillStyle = '#716877'
+    ctx.fillStyle = '#765866'
     ctx.font = '12px "Microsoft YaHei UI", sans-serif'
     const msg = store.waveformLoading
       ? '正在抽取 24kHz 试听波形…'
@@ -250,44 +281,94 @@ function drawCanvas() {
       const nextX0 = timeToX(segs[i + 1].start)
       const gapSec = segs[i + 1].start - seg.end
       if (gapSec > 0.002 && gapSec <= 0.5 && x1 >= 0 && nextX0 <= cssW && nextX0 - x1 >= 2) {
-        ctx.fillStyle = 'rgba(217, 95, 141, 0.14)'
+        ctx.fillStyle = 'rgba(212, 61, 114, 0.14)'
         ctx.fillRect(x1, TRACK_TOP + 10, nextX0 - x1, TRACK_BOT - TRACK_TOP - 20)
       }
     }
 
     let fill = '#FFFFFF'
-    let stroke = '#CFC2D9'
-    let textColor = '#2B2132'
+    let stroke = '#E2C2CD'
+    let textColor = '#301A24'
+    let accentBar = '#F2C0D0'
     if (isLow) {
       fill = '#FFF6DE'
       stroke = '#DFB654'
       textColor = '#6E4B00'
+      accentBar = '#D4971A'
     }
     if (isSelected) {
-      fill = isLow ? '#FCECC2' : '#EEE8FA'
-      stroke = '#7653C6'
-      textColor = '#2B2132'
+      fill = isLow ? '#FCECC2' : '#FFEAF0'
+      stroke = '#BF3F6B'
+      textColor = '#301A24'
+      accentBar = '#BF3F6B'
     }
 
+    const bx = left + 0.5
+    const by = TRACK_TOP + 2.5
+    const bw = Math.max(3, w - 1)
+    const bh = TRACK_BOT - TRACK_TOP - 5
+
+    ctx.save()
+    if (isActive) {
+      ctx.shadowColor = 'rgba(191, 63, 107, 0.22)'
+      ctx.shadowBlur = 8
+      ctx.shadowOffsetY = 2
+    }
     ctx.fillStyle = fill
     ctx.strokeStyle = stroke
-    ctx.lineWidth = isActive ? 2 : 1
+    ctx.lineWidth = isActive ? 1.8 : 1
     ctx.beginPath()
-    ctx.roundRect(left + 0.5, TRACK_TOP + 2.5, Math.max(3, w - 1), TRACK_BOT - TRACK_TOP - 5, 6)
+    ctx.roundRect(bx, by, bw, bh, 6)
     ctx.fill()
+    ctx.restore()
+    ctx.strokeStyle = stroke
+    ctx.lineWidth = isActive ? 1.8 : 1
     ctx.stroke()
+
+    // Specular inner top highlight & left accent pill inside block clip
+    if (bw >= 8) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(bx, by, bw, bh, 6)
+      ctx.clip()
+
+      ctx.fillStyle = accentBar
+      ctx.fillRect(bx, by, 3, bh)
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(bx + 4, by + 1)
+      ctx.lineTo(bx + bw - 2, by + 1)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Active block edge grip handles
+    if (isActive && w >= 38) {
+      const gripY0 = by + bh * 0.34
+      const gripY1 = by + bh * 0.66
+      ctx.strokeStyle = 'rgba(191, 63, 107, 0.55)'
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.moveTo(bx + 6, gripY0)
+      ctx.lineTo(bx + 6, gripY1)
+      ctx.moveTo(bx + bw - 5, gripY0)
+      ctx.lineTo(bx + bw - 5, gripY1)
+      ctx.stroke()
+    }
 
     if (w >= 26) {
       ctx.save()
       ctx.beginPath()
-      ctx.rect(left + 5, TRACK_TOP + 4, Math.max(0, w - 10), TRACK_BOT - TRACK_TOP - 8)
+      ctx.rect(left + 7, TRACK_TOP + 4, Math.max(0, w - 14), TRACK_BOT - TRACK_TOP - 8)
       ctx.clip()
       ctx.fillStyle = textColor
       ctx.font = isActive
         ? '600 12px "Microsoft YaHei UI", sans-serif'
         : '500 12px "Microsoft YaHei UI", sans-serif'
       ctx.textBaseline = 'middle'
-      ctx.fillText(`${i + 1}. ${seg.text}`, left + 7, (TRACK_TOP + TRACK_BOT) / 2)
+      ctx.fillText(`${i + 1}. ${seg.text}`, left + 10, (TRACK_TOP + TRACK_BOT) / 2)
       ctx.restore()
     }
   }
@@ -296,28 +377,37 @@ function drawCanvas() {
   if (dragState.value.mode === 'marquee') {
     const mx0 = Math.min(dragState.value.marqueeX0, dragState.value.marqueeX1)
     const mx1 = Math.max(dragState.value.marqueeX0, dragState.value.marqueeX1)
-    ctx.fillStyle = 'rgba(118, 83, 198, 0.14)'
-    ctx.strokeStyle = '#7653C6'
+    ctx.fillStyle = 'rgba(191, 63, 107, 0.14)'
+    ctx.strokeStyle = '#BF3F6B'
     ctx.lineWidth = 1.25
     ctx.fillRect(mx0, TRACK_TOP, mx1 - mx0, TRACK_BOT - TRACK_TOP)
     ctx.strokeRect(mx0 + 0.5, TRACK_TOP + 0.5, Math.max(1, mx1 - mx0 - 1), TRACK_BOT - TRACK_TOP - 1)
   }
 
-  // Playhead
+  // Playhead with soft rose halo
   const phX = timeToX(store.playhead)
   if (phX >= -2 && phX <= cssW + 2) {
-    ctx.strokeStyle = '#D95F8D'
+    ctx.strokeStyle = 'rgba(217, 43, 107, 0.20)'
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.moveTo(phX, 0)
+    ctx.lineTo(phX, CANVAS_H)
+    ctx.stroke()
+
+    ctx.strokeStyle = '#D92B6B'
     ctx.lineWidth = 1.8
     ctx.beginPath()
     ctx.moveTo(phX, 0)
     ctx.lineTo(phX, CANVAS_H)
     ctx.stroke()
 
-    ctx.fillStyle = '#D95F8D'
+    ctx.fillStyle = '#D92B6B'
     ctx.beginPath()
     ctx.moveTo(phX - 6, 0)
     ctx.lineTo(phX + 6, 0)
-    ctx.lineTo(phX, 9)
+    ctx.lineTo(phX + 6, 3)
+    ctx.lineTo(phX, 10)
+    ctx.lineTo(phX - 6, 3)
     ctx.closePath()
     ctx.fill()
   }
@@ -685,7 +775,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-col gap-2.5 shadow-2xs"
+    class="studio-card studio-card-dense p-3.5 flex flex-col gap-2.5"
     aria-label="波形与字幕时间轴"
   >
     <audio
@@ -701,18 +791,18 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.audioSrc"
-          class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-soft)] border border-[#d7c9f5] px-2.5 py-1 text-[12.5px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+          class="btn-tactile inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] border border-white/85 px-3 py-1 text-[12.5px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_2px_8px_-2px_rgba(191,63,107,0.24)]"
           title="播放当前选中句 (Space)"
           @click="store.playActiveLine()"
         >
-          <Play class="h-3.5 w-3.5" />
+          <Play class="h-3.5 w-3.5 fill-current" />
           播放本句
         </button>
 
         <button
           type="button"
           :disabled="!store.audioSrc"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
           title="从播放指针位置连续试听"
           @click="store.playContinuousFromPlayhead()"
         >
@@ -723,7 +813,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.isPlaying"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] hover:border-[var(--danger-border)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
           @click="store.stopAudio()"
         >
           <Square class="h-3 w-3 fill-current" />
@@ -731,21 +821,26 @@ onBeforeUnmount(() => {
         </button>
 
         <span
-          class="ml-1 rounded-md bg-[var(--surface-alt)] border border-[var(--border)] px-2 py-0.5 text-[12.5px] font-semibold text-[var(--pink)] tabular-nums"
+          class="lg-well ml-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-semibold text-[var(--pink)] tabular-nums"
           title="当前播放指针位置"
         >
+          <span
+            class="h-1.5 w-1.5 rounded-full transition-opacity duration-150"
+            :class="store.isPlaying ? 'bg-[var(--pink)] shadow-[0_0_6px_rgba(217,95,141,0.85)] opacity-100' : 'bg-[var(--pink)] opacity-45'"
+            aria-hidden="true"
+          />
           {{ formatMsTs(store.playhead) }}
         </span>
       </div>
 
       <!-- 微调与对齐组 -->
       <div class="flex flex-wrap items-center gap-1.5 text-[12px]">
-        <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 gap-0.5">
+        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
           <span class="px-1.5 text-[var(--fg-secondary)] font-medium">开始</span>
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(-0.05, 0)"
           >
             -50ms
@@ -753,7 +848,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(0.05, 0)"
           >
             +50ms
@@ -761,20 +856,21 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 font-medium text-[var(--accent)] hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer"
+            class="btn-tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
             title="将开始时间对齐到当前指针 ([)"
             @click="store.snapActiveBoundary('start')"
           >
-            对齐指针 [
+            对齐指针
+            <kbd class="studio-kbd">[</kbd>
           </button>
         </div>
 
-        <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 gap-0.5">
+        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
           <span class="px-1.5 text-[var(--fg-secondary)] font-medium">结束</span>
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(0, -0.05)"
           >
             -50ms
@@ -782,7 +878,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(0, 0.05)"
           >
             +50ms
@@ -790,20 +886,21 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 font-medium text-[var(--accent)] hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer"
+            class="btn-tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
             title="将结束时间对齐到当前指针 (])"
             @click="store.snapActiveBoundary('end')"
           >
-            对齐指针 ]
+            对齐指针
+            <kbd class="studio-kbd">]</kbd>
           </button>
         </div>
 
-        <div class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 gap-0.5">
+        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
           <span class="px-1.5 text-[var(--fg-secondary)] font-medium">整句</span>
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(-0.05, -0.05)"
           >
             -50ms
@@ -811,7 +908,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :disabled="store.activeIndex === null"
-            class="rounded px-1.5 py-0.5 hover:bg-[var(--surface)] disabled:opacity-40 cursor-pointer tabular-nums"
+            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
             @click="store.nudgeActiveLine(0.05, 0.05)"
           >
             +50ms
@@ -824,7 +921,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="store.selectedIndices.length < 2"
-          class="inline-flex items-center gap-1 rounded-lg border border-[#bfe6d7] bg-[var(--mint-soft)] px-2.5 py-1 text-[12px] font-semibold text-[var(--success)] hover:bg-[#dbf2e8] disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+          class="btn-tactile inline-flex items-center gap-1 rounded-full border border-[var(--mint-border)] bg-[var(--mint-soft)] backdrop-blur-sm px-3 py-1 text-[12px] font-semibold text-[var(--success)] hover:bg-[#dbf2e8] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
           title="将多选或框选范围内的相邻句间空隙一键接上"
           @click="store.fillSelectedGaps()"
         >
@@ -838,7 +935,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.segments.length"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium disabled:opacity-45 cursor-pointer"
           @click="emit('openGapFill')"
         >
           <Wand2 class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -848,7 +945,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.segments.length"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium disabled:opacity-45 cursor-pointer"
           @click="emit('openShift')"
         >
           <ArrowLeftRight class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -864,7 +961,7 @@ onBeforeUnmount(() => {
             max="400"
             step="5"
             aria-label="时间轴缩放比例"
-            class="w-20 accent-[var(--accent)] cursor-pointer"
+            class="studio-range w-20 cursor-pointer"
           />
         </label>
       </div>
@@ -873,7 +970,7 @@ onBeforeUnmount(() => {
     <!-- 缺音频温和提示条 -->
     <div
       v-if="store.waveformError || !store.mediaExists"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#ebd7a4] bg-[var(--warning-soft)] px-3 py-1.5 text-[12.5px] text-[var(--warning)]"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-soft)] backdrop-blur-sm px-3.5 py-1.5 text-[12.5px] text-[var(--warning)]"
     >
       <div class="flex items-center gap-2 min-w-0">
         <ListMusic class="h-4 w-4 shrink-0" />
@@ -883,7 +980,7 @@ onBeforeUnmount(() => {
       </div>
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-md border border-[#d6bc7c] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+        class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer shrink-0"
         @click="store.relinkMedia()"
       >
         <FolderSearch class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -892,7 +989,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 波形 + 字幕画布 -->
-    <div class="rounded-lg border border-[var(--border)] overflow-hidden bg-[var(--surface)]">
+    <div class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
       <canvas
         ref="canvasRef"
         class="block w-full select-none touch-none"

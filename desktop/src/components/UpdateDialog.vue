@@ -64,10 +64,10 @@ function closeDialog() {
     aria-labelledby="update-title"
     @close="onDialogClose"
   >
-    <div class="p-5 flex flex-col gap-4">
+    <div class="p-6 flex flex-col gap-4">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="update-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="update-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             应用内更新（OTA）
           </h1>
           <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
@@ -77,7 +77,7 @@ function closeDialog() {
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -87,7 +87,7 @@ function closeDialog() {
       <!-- 更新状态卡片 -->
       <div
         v-if="store.availableUpdate"
-        class="rounded-xl border border-[#d7c9f5] bg-[var(--accent-soft)] p-3.5 space-y-2"
+        class="rounded-2xl border border-white/85 bg-[var(--accent-soft)] backdrop-blur-sm p-3.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
       >
         <div class="flex items-center justify-between gap-2">
           <span class="inline-flex items-center gap-1.5 text-[14px] font-bold text-[var(--accent-active)]">
@@ -100,13 +100,13 @@ function closeDialog() {
         </div>
         <pre
           v-if="store.availableUpdate.body"
-          class="max-h-36 overflow-auto rounded-lg border border-[#dccff6] bg-[var(--surface)] p-2.5 text-[12px] text-[var(--fg-secondary)] whitespace-pre-wrap leading-relaxed"
+          class="max-h-36 overflow-auto rounded-xl border border-white/80 bg-white/75 p-2.5 text-[12px] text-[var(--fg-secondary)] whitespace-pre-wrap leading-relaxed"
         >{{ store.availableUpdate.body }}</pre>
       </div>
 
       <div
         v-if="store.updateStatusText"
-        class="rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[12.5px] text-[var(--fg-secondary)]"
+        class="lg-well rounded-2xl px-3.5 py-2.5 text-[12.5px] text-[var(--fg-secondary)]"
       >
         {{ store.updateStatusText }}
       </div>
@@ -117,9 +117,9 @@ function closeDialog() {
           <span>正在下载并验证签名…</span>
           <span>{{ store.downloadPercent }}%</span>
         </div>
-        <div class="h-2 w-full rounded-full bg-[var(--surface-alt)] overflow-hidden border border-[var(--border)]">
+        <div class="h-2.5 w-full rounded-full bg-white/55 overflow-hidden border border-white/80 shadow-[inset_0_1px_2px_rgba(43,33,50,0.08)]">
           <div
-            class="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+            class="progress-shimmer h-full rounded-full bg-[linear-gradient(90deg,var(--accent)_0%,#ff9eb9_100%)] transition-[width] duration-200 ease-out"
             :style="{ width: `${Math.max(4, store.downloadPercent)}%` }"
           />
         </div>
@@ -129,7 +129,7 @@ function closeDialog() {
         <button
           type="button"
           :disabled="store.checkingUpdate || store.downloadingUpdate"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium disabled:opacity-45 cursor-pointer"
           @click="store.checkForUpdates(false)"
         >
           <RefreshCw class="h-3.5 w-3.5 text-[var(--accent)]" :class="{ 'animate-spin': store.checkingUpdate }" />
@@ -140,7 +140,7 @@ function closeDialog() {
           <button
             type="button"
             :disabled="store.downloadingUpdate"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] disabled:opacity-45 cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium disabled:opacity-45 cursor-pointer"
             @click="closeDialog"
           >
             关闭
@@ -150,7 +150,7 @@ function closeDialog() {
             v-if="store.availableUpdate"
             type="button"
             :disabled="store.downloadingUpdate"
-            class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer"
+            class="btn-tactile btn-primary-glass inline-flex items-center gap-1.5 rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
             @click="store.installAvailableUpdate()"
           >
             <DownloadCloud class="h-4 w-4" />

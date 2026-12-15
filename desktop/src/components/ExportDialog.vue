@@ -188,10 +188,10 @@ async function handleExport(forceOverwrite = false) {
     aria-labelledby="export-title"
     @close="onDialogClose"
   >
-    <div class="p-5 flex flex-col gap-4">
+    <div class="p-6 flex flex-col gap-4">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="export-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="export-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             字幕轨道与导出
           </h1>
           <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
@@ -201,7 +201,7 @@ async function handleExport(forceOverwrite = false) {
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -215,8 +215,8 @@ async function handleExport(forceOverwrite = false) {
           <div
             v-for="(key, idx) in trackOrder"
             :key="key"
-            class="flex items-center justify-between rounded-lg border border-[var(--border)] px-2.5 py-1.5"
-            :class="enabledTracks.has(key) ? 'bg-[var(--accent-soft)] border-[#d7c9f5]' : 'bg-[var(--surface-alt)] opacity-70'"
+            class="flex items-center justify-between rounded-2xl border px-3 py-2 backdrop-blur-sm transition-colors duration-150"
+            :class="enabledTracks.has(key) ? 'bg-[var(--accent-soft)] border-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]' : 'bg-white/45 border-white/70 opacity-75'"
           >
             <label class="flex items-center gap-2 text-[13px] cursor-pointer">
               <input
@@ -234,7 +234,7 @@ async function handleExport(forceOverwrite = false) {
                 type="button"
                 :disabled="idx === 0"
                 aria-label="上移轨道"
-                class="rounded p-0.5 hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                class="btn-tactile rounded-full p-1 hover:bg-white/80 disabled:opacity-30 cursor-pointer"
                 @click="moveTrack(idx, -1)"
               >
                 <ArrowUp class="h-3.5 w-3.5" />
@@ -243,7 +243,7 @@ async function handleExport(forceOverwrite = false) {
                 type="button"
                 :disabled="idx === trackOrder.length - 1"
                 aria-label="下移轨道"
-                class="rounded p-0.5 hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                class="btn-tactile rounded-full p-1 hover:bg-white/80 disabled:opacity-30 cursor-pointer"
                 @click="moveTrack(idx, 1)"
               >
                 <ArrowDown class="h-3.5 w-3.5" />
@@ -260,8 +260,8 @@ async function handleExport(forceOverwrite = false) {
           <label
             v-for="fmt in FORMAT_OPTIONS"
             :key="fmt.key"
-            class="flex items-start gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 cursor-pointer hover:bg-[var(--surface-alt)]"
-            :class="{ 'border-[var(--accent)] bg-[var(--accent-soft)]': selectedFormats.includes(fmt.key) }"
+            class="btn-tactile flex items-start gap-2 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75"
+            :class="{ 'border-[var(--accent-border)] bg-[var(--accent-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.88)]': selectedFormats.includes(fmt.key) }"
           >
             <input
               type="checkbox"
@@ -289,11 +289,11 @@ async function handleExport(forceOverwrite = false) {
             type="text"
             :placeholder="defaultDirHint"
             aria-label="字幕导出目录"
-            class="flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 rounded-xl px-3 py-1.5 text-[12.5px]"
           />
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
             @click="chooseDirectory"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -305,7 +305,7 @@ async function handleExport(forceOverwrite = false) {
       <!-- 冲突确认 -->
       <div
         v-if="conflicts.length > 0"
-        class="rounded-xl border border-[#ebd7a4] bg-[var(--warning-soft)] p-3 text-[12.5px] text-[var(--warning)] space-y-2"
+        class="rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3.5 text-[12.5px] text-[var(--warning)] space-y-2"
       >
         <div class="font-semibold">目标目录已有同名文件，是否覆盖？</div>
         <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
@@ -314,14 +314,14 @@ async function handleExport(forceOverwrite = false) {
         <div class="flex justify-end gap-2 pt-1">
           <button
             type="button"
-            class="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[12px] text-[var(--fg)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-3.5 py-1 text-[12px] cursor-pointer"
             @click="conflicts = []"
           >
             先不覆盖
           </button>
           <button
             type="button"
-            class="rounded-md bg-[var(--warning)] px-3 py-1 text-[12px] font-semibold text-white cursor-pointer"
+            class="btn-tactile rounded-full bg-[var(--warning)] px-3.5 py-1 text-[12px] font-semibold text-white cursor-pointer"
             @click="handleExport(true)"
           >
             确认覆盖并导出
@@ -330,14 +330,14 @@ async function handleExport(forceOverwrite = false) {
       </div>
 
       <!-- 错误提示 -->
-      <p v-if="errorMsg" class="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[var(--danger)] font-medium">
+      <p v-if="errorMsg" class="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-[12.5px] text-[var(--danger)] font-medium">
         {{ errorMsg }}
       </p>
 
       <!-- 导出结果 -->
       <div
         v-if="exportedFiles.length > 0"
-        class="rounded-xl border border-[#bfe6d7] bg-[var(--mint-soft)] p-3 text-[12.5px] text-[var(--success)] space-y-2"
+        class="rounded-2xl border border-[var(--mint-border)] bg-[var(--mint-soft)] p-3.5 text-[12.5px] text-[var(--success)] space-y-2"
       >
         <div class="font-semibold">已成功导出 {{ exportedFiles.length }} 个文件：</div>
         <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
@@ -346,7 +346,7 @@ async function handleExport(forceOverwrite = false) {
         <div class="flex justify-end">
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-[#9fd4bf] bg-[var(--surface)] px-3 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-[12px] font-medium cursor-pointer"
             @click="store.openOutputFolder(exportedFiles[0])"
           >
             <FolderOutput class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -358,7 +358,7 @@ async function handleExport(forceOverwrite = false) {
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
-          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
           @click="closeDialog"
         >
           关闭
@@ -366,7 +366,7 @@ async function handleExport(forceOverwrite = false) {
         <button
           type="button"
           :disabled="exporting"
-          class="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-primary-glass rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
           @click="handleExport(false)"
         >
           {{ exporting ? '正在导出…' : '立即导出' }}

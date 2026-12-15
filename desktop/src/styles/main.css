@@ -1,37 +1,70 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #fbf8fc;
-  --bg-tint: #f5effa;
+  --luka: #ffbbcc;
+  --bg: #fff5f8;
+  --bg-tint: #ffedf2;
   --surface: #ffffff;
-  --surface-alt: #f5f1f7;
-  --surface-mint: #edf8f4;
-  --surface-warm: #fff8e9;
-  --border: #e5dce9;
-  --border-strong: #beb2c5;
+  --surface-alt: #fdf2f6;
+  --surface-well: rgba(255, 226, 235, 0.56);
+  --surface-glass: rgba(255, 255, 255, 0.56);
+  --surface-glass-strong: rgba(255, 255, 255, 0.64);
+  --surface-bar: rgba(255, 255, 255, 0.54);
+  --surface-mint: rgba(232, 247, 241, 0.72);
+  --surface-warm: rgba(255, 246, 222, 0.78);
 
-  --fg: #2b2132;
-  --fg-secondary: #655b6f;
-  --fg-muted: #716877;
+  --lg-card-bg: rgba(255, 255, 255, 0.56);
+  --lg-card-dense-bg: rgba(255, 255, 255, 0.72);
+  --lg-bar-bg: rgba(255, 255, 255, 0.5);
+  --lg-dialog-bg: rgba(255, 255, 255, 0.64);
+  --lg-well-bg: rgba(255, 226, 235, 0.56);
+  --lg-btn-bg: rgba(255, 255, 255, 0.58);
+
+  --border: rgba(235, 194, 208, 0.66);
+  --border-strong: rgba(208, 158, 176, 0.78);
+  --border-subtle: rgba(226, 182, 198, 0.5);
+  --border-glass: rgba(255, 255, 255, 0.86);
+
+  --fg: #301a24;
+  --fg-secondary: #684b58;
+  --fg-muted: #765866;
   --fg-on-accent: #ffffff;
 
-  --accent: #7653c6;
-  --accent-hover: #6845ba;
-  --accent-active: #5938a4;
-  --accent-soft: #eee8fa;
-  --accent-soft-hover: #e5dcf7;
+  --accent: #bf3f6b;
+  --accent-hover: #ae335e;
+  --accent-active: #96284f;
+  --accent-soft: rgba(255, 187, 204, 0.42);
+  --accent-soft-hover: rgba(255, 187, 204, 0.62);
+  --accent-border: rgba(236, 134, 165, 0.78);
+  --accent-ring: rgba(191, 63, 107, 0.24);
 
-  --pink: #d95f8d;
-  --pink-soft: #fbeaf1;
-  --mint: #49a88d;
-  --mint-soft: #e8f7f1;
+  --pink: #d43d72;
+  --pink-soft: rgba(255, 187, 204, 0.46);
+  --mint: #3d9e86;
+  --mint-soft: rgba(232, 247, 241, 0.76);
+  --mint-border: rgba(162, 219, 196, 0.82);
 
-  --success: #267a63;
-  --success-soft: #edf8f4;
-  --warning: #835a00;
-  --warning-soft: #fff6de;
-  --danger: #b33a57;
-  --danger-soft: #fceef2;
+  --success: #1f6d59;
+  --success-soft: rgba(237, 248, 244, 0.78);
+  --warning: #875500;
+  --warning-soft: rgba(255, 246, 222, 0.8);
+  --warning-border: rgba(226, 198, 128, 0.84);
+  --danger: #b52443;
+  --danger-soft: rgba(252, 238, 242, 0.82);
+  --danger-border: rgba(236, 174, 191, 0.84);
+
+  --inset-specular: inset 0 1.5px 1px rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(255, 187, 204, 0.24);
+  --shadow-card: 0 16px 38px -14px rgba(168, 58, 96, 0.18), 0 2px 6px rgba(48, 26, 36, 0.05);
+  --shadow-card-hover: 0 20px 44px -12px rgba(168, 58, 96, 0.24), 0 4px 10px rgba(48, 26, 36, 0.07);
+  --shadow-glass: 0 12px 32px -8px rgba(168, 58, 96, 0.18), 0 2px 8px rgba(48, 26, 36, 0.06);
+  --shadow-accent: 0 8px 20px -5px rgba(191, 63, 107, 0.42), 0 2px 5px rgba(48, 26, 36, 0.12);
+  --shadow-dialog: 0 32px 72px -12px rgba(48, 26, 36, 0.26), 0 10px 26px -8px rgba(191, 63, 107, 0.2);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-med: 240ms;
+  --dur-dialog: 280ms;
 
   --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
@@ -44,6 +77,13 @@
     height: 100%;
     margin: 0;
     background-color: var(--bg);
+    background-image:
+      radial-gradient(880px 500px at 10% 4%, rgba(255, 187, 204, 0.52), transparent 68%),
+      radial-gradient(760px 460px at 92% 10%, rgba(255, 168, 194, 0.36), transparent 66%),
+      radial-gradient(740px 460px at 78% 92%, rgba(255, 214, 204, 0.32), transparent 66%),
+      radial-gradient(640px 420px at 18% 88%, rgba(244, 174, 212, 0.28), transparent 66%),
+      radial-gradient(900px 540px at 50% 42%, rgba(255, 255, 255, 0.84), transparent 74%);
+    background-attachment: fixed;
     color: var(--fg);
     font-family: var(--font-ui);
     font-size: 13.5px;
@@ -79,41 +119,388 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 主题化滚动条，保持浅紫灰工作台一致性 */
+/* 主题化滚动条，保持巡音流歌樱粉工作台一致性 */
 ::-webkit-scrollbar {
   width: 9px;
   height: 9px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: rgba(208, 158, 176, 0.58);
   border-radius: 999px;
-  border: 2px solid var(--bg);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-secondary);
+  background: rgba(191, 63, 107, 0.65);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
-/* 原生模态框规范 */
+@layer components {
+  .lg-rim {
+    position: relative;
+  }
+
+  .lg-rim::before,
+  .studio-card::before,
+  .glass-dock::before,
+  .glass-capsule::before,
+  .lg-well::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(255, 255, 255, 0.34) 34%,
+      rgba(255, 187, 204, 0.34) 66%,
+      rgba(255, 255, 255, 0.88) 100%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .studio-card {
+    position: relative;
+    background-color: var(--lg-card-bg);
+    backdrop-filter: blur(18px) saturate(1.85) brightness(1.03);
+    -webkit-backdrop-filter: blur(18px) saturate(1.85) brightness(1.03);
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    border-radius: 22px;
+    box-shadow: var(--inset-specular), var(--shadow-card);
+  }
+
+  .studio-card-refract {
+    backdrop-filter: url(#lg-refract-card) blur(6px) saturate(1.75) brightness(1.03);
+    -webkit-backdrop-filter: url(#lg-refract-card) blur(6px) saturate(1.75) brightness(1.03);
+  }
+
+  .studio-card-dense {
+    background-color: var(--lg-card-dense-bg);
+    backdrop-filter: blur(18px) saturate(1.75);
+    -webkit-backdrop-filter: blur(18px) saturate(1.75);
+  }
+
+  .glass-dock {
+    position: relative;
+    border-radius: 20px;
+    background-color: var(--lg-bar-bg);
+    backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
+    -webkit-backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
+    border: 1px solid rgba(255, 255, 255, 0.74);
+    box-shadow: var(--inset-specular), var(--shadow-glass);
+  }
+
+  .glass-bar {
+    background-color: var(--surface-bar);
+    backdrop-filter: blur(20px) saturate(1.85);
+    -webkit-backdrop-filter: blur(20px) saturate(1.85);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 -1px 0 rgba(235, 194, 208, 0.45);
+  }
+
+  .lg-well {
+    position: relative;
+    background-color: var(--lg-well-bg);
+    backdrop-filter: blur(12px) saturate(1.65);
+    -webkit-backdrop-filter: blur(12px) saturate(1.65);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow:
+      inset 0 1px 2px rgba(48, 26, 36, 0.06),
+      0 1px 0 rgba(255, 255, 255, 0.82);
+  }
+
+  .glass-capsule {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      rgba(214, 84, 128, 0.88) 0%,
+      rgba(176, 52, 96, 0.94) 100%
+    );
+    backdrop-filter: url(#lg-refract-pill) blur(4px) saturate(1.9);
+    -webkit-backdrop-filter: url(#lg-refract-pill) blur(4px) saturate(1.9);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 232, 240, 0.65),
+      0 12px 30px -6px rgba(191, 63, 107, 0.44),
+      0 2px 6px rgba(48, 26, 36, 0.16);
+  }
+
+  .glass-lens {
+    width: 108px;
+    transform-origin: left center;
+    background: linear-gradient(
+      180deg,
+      rgba(214, 84, 128, 0.88) 0%,
+      rgba(176, 52, 96, 0.94) 100%
+    );
+    backdrop-filter: url(#lg-refract-pill) blur(2px) saturate(1.9);
+    -webkit-backdrop-filter: url(#lg-refract-pill) blur(2px) saturate(1.9);
+    border: 1px solid rgba(255, 255, 255, 0.56);
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 232, 240, 0.72),
+      inset 0 -1px 0 rgba(48, 26, 36, 0.16),
+      0 4px 12px -2px rgba(191, 63, 107, 0.42);
+    transition-property: transform;
+    transition-duration: var(--dur-med);
+    transition-timing-function: var(--ease-spring);
+  }
+
+  .lg-glare {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .lg-glare::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      160px circle at var(--gx, 50%) var(--gy, 0%),
+      rgba(255, 255, 255, 0.34),
+      transparent 68%
+    );
+    opacity: var(--glare-o, 0);
+    transition-property: opacity;
+    transition-duration: 220ms;
+    transition-timing-function: var(--ease-out);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .btn-tactile {
+    transition-property: transform, background-color, border-color, box-shadow, color, opacity;
+    transition-duration: var(--dur-fast);
+    transition-timing-function: var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-tactile:hover:not(:disabled) {
+      transform: scale(1.022);
+      transition-timing-function: var(--ease-spring);
+    }
+  }
+
+  .btn-tactile:active:not(:disabled) {
+    transform: scale(0.96);
+    transition-duration: 100ms;
+  }
+
+  .btn-primary-glass {
+    background: linear-gradient(
+      180deg,
+      rgba(212, 78, 124, 0.92) 0%,
+      rgba(174, 48, 92, 0.96) 100%
+    );
+    color: var(--fg-on-accent);
+    border: 1px solid rgba(255, 255, 255, 0.46);
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 232, 240, 0.55),
+      inset 0 -1px 0 rgba(48, 26, 36, 0.16),
+      var(--shadow-accent);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-primary-glass:hover:not(:disabled) {
+      background: linear-gradient(
+        180deg,
+        rgba(222, 88, 134, 0.95) 0%,
+        rgba(162, 42, 84, 0.98) 100%
+      );
+      box-shadow:
+        inset 0 1.5px 1px rgba(255, 232, 240, 0.62),
+        0 10px 24px -4px rgba(191, 63, 107, 0.52);
+    }
+  }
+
+  .btn-primary-glass:active:not(:disabled) {
+    background: linear-gradient(180deg, var(--accent-hover) 0%, var(--accent-active) 100%);
+  }
+
+  .btn-secondary-studio {
+    background-color: var(--lg-btn-bg);
+    backdrop-filter: blur(12px) saturate(1.65);
+    -webkit-backdrop-filter: blur(12px) saturate(1.65);
+    color: var(--fg);
+    border: 1px solid rgba(255, 255, 255, 0.84);
+    box-shadow:
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+      0 0 0 0.5px rgba(176, 118, 138, 0.24),
+      0 2px 6px rgba(48, 26, 36, 0.05);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-secondary-studio:hover:not(:disabled) {
+      background-color: rgba(255, 216, 227, 0.68);
+      border-color: rgba(255, 255, 255, 0.94);
+      box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+        0 0 0 0.5px rgba(191, 63, 107, 0.42),
+        0 6px 16px -4px rgba(191, 63, 107, 0.2);
+    }
+  }
+
+  .studio-input {
+    border: 1px solid rgba(208, 158, 176, 0.58);
+    background-color: rgba(255, 255, 255, 0.64);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow:
+      inset 0 1px 2px rgba(48, 26, 36, 0.05),
+      0 1px 0 rgba(255, 255, 255, 0.82);
+    transition-property: border-color, box-shadow, background-color;
+    transition-duration: var(--dur-fast);
+    transition-timing-function: var(--ease-out);
+  }
+
+  .studio-input:hover:not(:disabled):not(:focus) {
+    border-color: rgba(191, 63, 107, 0.45);
+    background-color: rgba(255, 255, 255, 0.78);
+  }
+
+  .studio-input:focus {
+    background-color: rgba(255, 255, 255, 0.92);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+    outline: none;
+  }
+
+  .studio-kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.0625rem 0.4rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    background-color: rgba(255, 255, 255, 0.68);
+    box-shadow:
+      inset 0 -1px 0 rgba(48, 26, 36, 0.1),
+      0 0 0 0.5px rgba(208, 158, 176, 0.48);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--fg-secondary);
+  }
+
+  .studio-range {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--lg-well-bg);
+    border: 1px solid rgba(255, 255, 255, 0.78);
+    box-shadow: inset 0 1px 2px rgba(48, 26, 36, 0.08);
+    outline: none;
+  }
+
+  .studio-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 228, 236, 0.94) 100%);
+    border: 2px solid var(--accent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 6px rgba(191, 63, 107, 0.34);
+    cursor: pointer;
+    transition: transform 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+  }
+
+  .studio-range::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+
+  .progress-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 255, 255, 0.42) 50%,
+      rgba(255, 255, 255, 0) 100%
+    );
+    background-size: 200% 100%;
+    animation: studio-shimmer 1.8s linear infinite;
+  }
+}
+
+@keyframes studio-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* 原生模态框：iOS 26 风格 Liquid Glass 顶层弹性出入动画（Modern Web Guidance） */
 dialog.app-dialog {
   margin: auto;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background-color: var(--surface);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 28px;
+  background-color: var(--lg-dialog-bg);
+  backdrop-filter: url(#lg-refract-dialog) blur(10px) saturate(1.85) brightness(1.04);
+  -webkit-backdrop-filter: url(#lg-refract-dialog) blur(10px) saturate(1.85) brightness(1.04);
   color: var(--fg);
-  box-shadow: 0 20px 50px rgba(43, 33, 50, 0.16), 0 4px 12px rgba(43, 33, 50, 0.06);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(255, 187, 204, 0.28),
+    0 0 0 0.5px rgba(208, 158, 176, 0.38),
+    var(--shadow-dialog);
   max-width: min(540px, calc(100vw - 32px));
   width: 100%;
+  transform-origin: center;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.app-dialog {
+    transform: scale(0.92);
+  }
 }
 
 dialog.app-dialog[open] {
   display: block;
+  opacity: 1;
+  transition-duration: var(--dur-dialog);
+  transition-timing-function: var(--ease-spring);
+}
+
+@starting-style {
+  dialog.app-dialog[open] {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.app-dialog[open] {
+    transform: scale(1);
+  }
+
+  @starting-style {
+    dialog.app-dialog[open] {
+      transform: scale(0.92);
+    }
+  }
 }
 
 dialog.app-dialog:modal {
@@ -123,6 +510,55 @@ dialog.app-dialog:modal {
 dialog.app-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(43, 33, 50, 0.28);
-  backdrop-filter: blur(2px);
+  background-color: rgba(48, 26, 36, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+dialog.app-dialog[open]::backdrop {
+  background-color: rgba(48, 26, 36, 0.24);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition-duration: var(--dur-dialog);
+}
+
+@starting-style {
+  dialog.app-dialog[open]::backdrop {
+    background-color: rgba(48, 26, 36, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.app-dialog,
+  dialog.app-dialog[open],
+  dialog.app-dialog::backdrop,
+  dialog.app-dialog[open]::backdrop {
+    transition-duration: 100ms;
+    transition-timing-function: var(--ease-out);
+  }
+
+  .btn-tactile,
+  .glass-lens,
+  .lg-glare::after {
+    transition-duration: 0ms;
+  }
+
+  .btn-tactile:hover:not(:disabled),
+  .btn-tactile:active:not(:disabled) {
+    transform: none;
+  }
+
+  .lg-glare::after {
+    display: none;
+  }
+
+  .progress-shimmer {
+    animation: none;
+  }
 }

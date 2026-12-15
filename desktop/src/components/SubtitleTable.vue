@@ -61,26 +61,26 @@ watch(
 
 <template>
   <section
-    class="flex-1 min-h-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden"
+    class="studio-card studio-card-dense flex-1 min-h-0 flex flex-col overflow-hidden"
     aria-label="歌词四轨校对表"
   >
     <!-- 筛选与轨道导入栏 -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--bg-tint)] px-3.5 py-2"
+      class="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/70 bg-white/45 backdrop-blur-md px-4 py-2"
     >
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-[13px] font-semibold text-[var(--fg)] tabular-nums">
+        <span class="rounded-full bg-white/72 border border-white/85 px-2.5 py-0.5 text-[12.5px] font-semibold text-[var(--fg)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
           共 {{ store.segments.length }} 句
         </span>
 
         <button
           v-if="store.lowConfidenceCount > 0"
           type="button"
-          class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer"
+          class="btn-tactile inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium cursor-pointer"
           :class="
             store.lowConfidenceOnly
-              ? 'border-[#d6a944] bg-[var(--warning-soft)] text-[var(--warning)]'
-              : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--fg-secondary)] hover:bg-[var(--warning-soft)]'
+              ? 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning)]'
+              : 'border-white/80 bg-white/60 text-[var(--fg-secondary)] hover:bg-[var(--warning-soft)]'
           "
           @click="store.lowConfidenceOnly = !store.lowConfidenceOnly"
         >
@@ -90,20 +90,20 @@ watch(
 
         <div class="relative">
           <Search
-            class="h-3.5 w-3.5 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            class="h-3.5 w-3.5 text-[var(--fg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           />
           <input
             v-model="store.searchQuery"
             type="text"
             placeholder="筛选日文 / 罗马音 / 译文…"
             aria-label="筛选歌词行"
-            class="w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-7 py-1 text-[12.5px] focus:border-[var(--accent)]"
+            class="studio-input w-56 rounded-full pl-8 pr-7 py-1 text-[12.5px]"
           />
           <button
             v-if="store.searchQuery"
             type="button"
             aria-label="清除筛选文字"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
             @click="store.searchQuery = ''"
           >
             <X class="h-3.5 w-3.5" />
@@ -115,7 +115,7 @@ watch(
         <span class="text-[12px] text-[var(--fg-secondary)] mr-0.5">导入独立轨道：</span>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
           @click="store.importTrack('romaji')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -123,7 +123,7 @@ watch(
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
           @click="store.importTrack('zh')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -131,7 +131,7 @@ watch(
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
           @click="store.importTrack('en')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -143,9 +143,9 @@ watch(
     <!-- 滚动表格 -->
     <div ref="tableContainerRef" class="flex-1 min-h-0 overflow-auto">
       <table class="w-full border-collapse text-left">
-        <thead class="sticky top-0 z-10 bg-[var(--surface-alt)] border-b border-[var(--border)] text-[12px] font-semibold text-[var(--fg-secondary)]">
+        <thead class="sticky top-0 z-10 bg-white/78 backdrop-blur-md border-b border-[var(--border)] text-[12px] font-semibold text-[var(--fg-secondary)]">
           <tr>
-            <th class="w-12 px-3 py-2 text-center">#</th>
+            <th class="w-14 px-3 py-2 text-center">#</th>
             <th class="w-44 px-3 py-2">起止时间</th>
             <th class="min-w-[210px] px-3 py-2">日文歌词（只读）</th>
             <th v-if="activeTracks.romaji" class="min-w-[190px] px-3 py-2">罗马音</th>
@@ -158,18 +158,28 @@ watch(
             v-for="idx in filteredIndices"
             :key="idx"
             :data-row-index="idx"
-            class="transition-colors cursor-pointer"
+            class="transition-colors duration-100 cursor-pointer"
             :class="[
-              selectedSet.has(idx)
+              store.activeIndex === idx
                 ? 'bg-[var(--accent-soft)]'
-                : store.isLowConfidence(idx)
-                  ? 'bg-[var(--warning-soft)] hover:bg-[#fceec7]'
-                  : 'bg-[var(--surface)] hover:bg-[var(--surface-alt)]',
+                : selectedSet.has(idx)
+                  ? 'bg-[var(--accent-soft)]/70'
+                  : store.isLowConfidence(idx)
+                    ? 'bg-[var(--warning-soft)] hover:bg-[#fceec7]'
+                    : 'bg-white/45 hover:bg-white/75',
             ]"
             @click="onRowClick(idx, $event)"
           >
-            <td class="px-3 py-2 text-center text-[12px] font-semibold text-[var(--fg-secondary)] tabular-nums">
-              <span class="inline-flex items-center gap-1">
+            <td
+              class="px-3 py-2 text-center text-[12px] font-semibold tabular-nums"
+              :class="store.activeIndex === idx ? 'text-[var(--accent-active)]' : 'text-[var(--fg-secondary)]'"
+            >
+              <span class="inline-flex items-center justify-center gap-1">
+                <span
+                  v-if="store.activeIndex === idx"
+                  class="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                  aria-hidden="true"
+                />
                 {{ idx + 1 }}
                 <AlertTriangle
                   v-if="store.isLowConfidence(idx)"
@@ -179,7 +189,9 @@ watch(
               </span>
             </td>
             <td class="px-3 py-2 text-[12px] text-[var(--fg-secondary)] tabular-nums whitespace-nowrap">
-              {{ formatMsTs(store.segments[idx].start) }} → {{ formatMsTs(store.segments[idx].end) }}
+              {{ formatMsTs(store.segments[idx].start) }}
+              <span class="mx-0.5 text-[var(--fg-muted)]">→</span>
+              {{ formatMsTs(store.segments[idx].end) }}
             </td>
             <td class="px-3 py-2 font-medium text-[var(--fg)]">
               {{ store.segments[idx].text }}

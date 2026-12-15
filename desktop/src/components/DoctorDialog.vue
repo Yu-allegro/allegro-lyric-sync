@@ -136,10 +136,10 @@ async function runFullDoctor() {
     aria-labelledby="doctor-title"
     @close="onDialogClose"
   >
-    <div class="p-5 flex flex-col gap-4">
+    <div class="p-6 flex flex-col gap-4">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="doctor-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="doctor-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             推理环境体检与 Python 设置
           </h1>
           <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
@@ -149,7 +149,7 @@ async function runFullDoctor() {
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -157,7 +157,7 @@ async function runFullDoctor() {
       </div>
 
       <!-- 快速状态概览 -->
-      <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 space-y-1.5 text-[12.5px]">
+      <div class="lg-well rounded-2xl p-3.5 space-y-1.5 text-[12.5px]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[var(--fg-secondary)]">对齐源码位置</span>
           <span class="font-medium text-[var(--fg)] truncate max-w-[440px]">
@@ -202,11 +202,11 @@ async function runFullDoctor() {
             type="text"
             placeholder="例如：D:\Everyric2-master\.venv\Scripts\python.exe"
             aria-label="自定义 Python 解释器路径"
-            class="flex-1 min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
           />
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
             @click="browsePython"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -215,7 +215,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="savingPath"
-            class="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12.5px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+            class="btn-tactile btn-primary-glass rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer shrink-0"
             @click="applyRuntimeOverrides(pythonDraft, envDraft)"
           >
             保存
@@ -224,7 +224,7 @@ async function runFullDoctor() {
             v-if="pythonDraft"
             type="button"
             title="恢复自动探测"
-            class="rounded-lg border border-[var(--border)] p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--surface-alt)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-secondary)] cursor-pointer"
             @click="resetPythonAuto"
           >
             <RotateCcw class="h-3.5 w-3.5" />
@@ -240,11 +240,11 @@ async function runFullDoctor() {
             type="text"
             placeholder="例如：D:\视频\pjsk-lyric-sync\.env"
             aria-label="自定义 .env 配置文件路径"
-            class="flex-1 min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
           />
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
             @click="browseEnvFile"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -253,7 +253,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="savingPath"
-            class="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12.5px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+            class="btn-tactile btn-primary-glass rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer shrink-0"
             @click="applyRuntimeOverrides(pythonDraft, envDraft)"
           >
             保存
@@ -262,7 +262,7 @@ async function runFullDoctor() {
             v-if="envDraft"
             type="button"
             title="恢复自动查找"
-            class="rounded-lg border border-[var(--border)] p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--surface-alt)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-secondary)] cursor-pointer"
             @click="resetEnvAuto"
           >
             <RotateCcw class="h-3.5 w-3.5" />
@@ -279,7 +279,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="runningDoctor || !store.runtime?.pythonPath"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-[#d7c9f5] bg-[var(--accent-soft)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 cursor-pointer"
+            class="btn-tactile inline-flex items-center gap-1.5 rounded-full border border-white/85 bg-[var(--accent-soft)] backdrop-blur-sm px-4 py-1.5 text-[13px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
             @click="runFullDoctor"
           >
             <Stethoscope class="h-4 w-4" />
@@ -297,20 +297,20 @@ async function runFullDoctor() {
           </span>
         </div>
 
-        <p v-if="doctorError" class="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[var(--danger)]">
+        <p v-if="doctorError" class="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-[12.5px] text-[var(--danger)]">
           {{ doctorError }}
         </p>
 
         <pre
           v-if="doctorOutput"
-          class="max-h-60 overflow-auto rounded-xl border border-[#3d3347] bg-[#2a2230] p-3 text-[12px] leading-relaxed text-[#f4edf7] tabular-nums whitespace-pre-wrap"
+          class="max-h-60 overflow-auto rounded-2xl border border-white/15 bg-[#2a1922]/88 backdrop-blur-xl p-3.5 text-[12px] leading-relaxed text-[#fbf0f4] tabular-nums whitespace-pre-wrap"
         >{{ doctorOutput }}</pre>
       </div>
 
       <div class="flex items-center justify-between gap-2 pt-1">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
           @click="openUpdateFromDoctor"
         >
           <DownloadCloud class="h-4 w-4 text-[var(--accent)]" />
@@ -319,7 +319,7 @@ async function runFullDoctor() {
 
         <button
           type="button"
-          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
           @click="closeDialog"
         >
           关闭

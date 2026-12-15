@@ -28,6 +28,7 @@ import {
   type TrackKey,
 } from '../types/project'
 import { formatElapsedSeconds } from '../utils/alignValidation'
+import { onGlassPointerLeave, onGlassPointerMove } from '../utils/glassGlare'
 
 const emit = defineEmits<{
   openDoctor: []
@@ -125,14 +126,14 @@ watch(
 
 <template>
   <main class="flex-1 min-h-0 overflow-auto p-4">
-    <div class="mx-auto max-w-[1160px] flex flex-col gap-3.5">
-      <!-- 运行环境状态条 -->
+    <div class="mx-auto max-w-[1160px] flex flex-col gap-4">
+      <!-- 运行环境状态条（通透染色玻璃条） -->
       <div
-        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5"
+        class="lg-rim flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_8px_22px_-12px_rgba(43,33,50,0.14)]"
         :class="
           store.runtime?.ready
-            ? 'border-[#bfe6d7] bg-[var(--surface-mint)]'
-            : 'border-[#ebd7a4] bg-[var(--warning-soft)]'
+            ? 'border-white/75 bg-[var(--surface-mint)]'
+            : 'border-white/75 bg-[var(--warning-soft)]'
         "
       >
         <div class="flex items-center gap-2.5 min-w-0">
@@ -163,7 +164,7 @@ watch(
 
         <button
           type="button"
-          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+          class="btn-tactile btn-secondary-studio rounded-full px-3.5 py-1 text-[12.5px] font-medium cursor-pointer shrink-0"
           @click="emit('openDoctor')"
         >
           环境体检与路径设置…
@@ -171,12 +172,19 @@ watch(
       </div>
 
       <!-- 主双栏表单 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- 左栏：素材与歌词 -->
-        <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3.5">
+        <section class="studio-card studio-card-refract p-5 flex flex-col gap-3.5">
           <div>
-            <h1 class="text-[15px] font-bold text-[var(--fg)]">素材与歌词</h1>
-            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-0.5">
+            <div class="flex items-center gap-2">
+              <span
+                class="inline-flex h-5.5 items-center rounded-full bg-[var(--accent-soft)] border border-white/80 px-2 text-[11px] font-bold text-[var(--accent-active)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+              >
+                01
+              </span>
+              <h1 class="text-[15px] font-bold tracking-[-0.01em] text-[var(--fg)]">素材与歌词</h1>
+            </div>
+            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-1">
               支持直接把视频、音频或歌词文件拖入窗口。译文轨道需与日文歌词逐行对应。
             </p>
           </div>
@@ -184,7 +192,7 @@ watch(
           <!-- 音视频 -->
           <div
             data-drop-target="media"
-            class="space-y-1 rounded-lg border p-2 -mx-2 transition-colors"
+            class="space-y-1 rounded-2xl border p-2.5 -mx-2.5 transition-colors duration-150"
             :class="
               store.dragHoverTarget === 'media'
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
@@ -204,20 +212,20 @@ watch(
             </div>
             <div class="flex items-center gap-2">
               <div class="relative flex-1 min-w-0">
-                <FileAudio class="h-4 w-4 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <FileAudio class="h-4 w-4 text-[var(--fg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   v-model="store.alignForm.mediaPath"
                   type="text"
                   :disabled="isRunning"
                   placeholder="选择或拖入 .mp4 / .mkv / .wav / .m4a…"
                   aria-label="音视频文件路径"
-                  class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-2.5 py-1.5 text-[13px] disabled:bg-[var(--surface-alt)]"
+                  class="studio-input w-full rounded-xl pl-8.5 pr-3 py-1.5 text-[13px] disabled:opacity-60"
                 />
               </div>
               <button
                 type="button"
                 :disabled="isRunning"
-                class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium disabled:opacity-45 cursor-pointer shrink-0"
                 @click="browseMedia"
               >
                 <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -229,7 +237,7 @@ watch(
           <!-- 日文主歌词 -->
           <div
             data-drop-target="ja"
-            class="space-y-1 rounded-lg border p-2 -mx-2 transition-colors"
+            class="space-y-1 rounded-2xl border p-2.5 -mx-2.5 transition-colors duration-150"
             :class="
               store.dragHoverTarget === 'ja'
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
@@ -249,20 +257,20 @@ watch(
             </div>
             <div class="flex items-center gap-2">
               <div class="relative flex-1 min-w-0">
-                <FileText class="h-4 w-4 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <FileText class="h-4 w-4 text-[var(--fg-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   :value="store.alignForm.lyricsPath"
                   type="text"
                   readonly
                   placeholder="选择日文歌词 .txt（一行一句，与演唱顺序一致）"
                   aria-label="日文歌词文件路径"
-                  class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-alt)] pl-8 pr-2.5 py-1.5 text-[13px]"
+                  class="studio-input w-full rounded-xl pl-8.5 pr-3 py-1.5 text-[13px]"
                 />
               </div>
               <button
                 type="button"
                 :disabled="isRunning"
-                class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium disabled:opacity-45 cursor-pointer shrink-0"
                 @click="browseTrack('ja', '日文歌词')"
               >
                 选择…
@@ -286,7 +294,7 @@ watch(
           </div>
 
           <!-- 可选人工轨道 -->
-          <div class="pt-2 border-t border-[var(--border)] space-y-2.5">
+          <div class="pt-3 border-t border-white/60 space-y-2">
             <div class="text-[12.5px] font-semibold text-[var(--fg)]">
               可选人工译文与读音轨道（逐行覆盖输出）
             </div>
@@ -317,7 +325,7 @@ watch(
               ]"
               :key="item.key"
               :data-drop-target="item.key"
-              class="space-y-1 rounded-lg border px-2 py-1.5 -mx-2 transition-colors"
+              class="space-y-1 rounded-2xl border px-2.5 py-1.5 -mx-2.5 transition-colors duration-150"
               :class="
                 store.dragHoverTarget === item.key
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
@@ -334,12 +342,12 @@ watch(
                   readonly
                   placeholder="未选（可留空）"
                   :aria-label="`${item.label}文件路径`"
-                  class="flex-1 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 py-1 text-[12.5px]"
+                  class="studio-input flex-1 min-w-0 rounded-xl px-2.5 py-1 text-[12.5px]"
                 />
                 <button
                   type="button"
                   :disabled="isRunning"
-                  class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                  class="btn-tactile btn-secondary-studio rounded-full px-3 py-1 text-[12px] font-medium disabled:opacity-45 cursor-pointer shrink-0"
                   @click="browseTrack(item.key, item.label)"
                 >
                   选择…
@@ -349,7 +357,7 @@ watch(
                   type="button"
                   :disabled="isRunning"
                   :aria-label="`清除${item.label}`"
-                  class="rounded-lg border border-[var(--border)] p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-45 cursor-pointer"
+                  class="btn-tactile btn-secondary-studio rounded-full p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-45 cursor-pointer"
                   @click="store.setAlignTrackFile(item.key, '')"
                 >
                   <X class="h-3.5 w-3.5" />
@@ -375,10 +383,17 @@ watch(
         </section>
 
         <!-- 右栏：对齐路线与输出 -->
-        <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3.5">
+        <section class="studio-card studio-card-refract p-5 flex flex-col gap-3.5">
           <div>
-            <h2 class="text-[15px] font-bold text-[var(--fg)]">对齐路线与导出设置</h2>
-            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-0.5">
+            <div class="flex items-center gap-2">
+              <span
+                class="inline-flex h-5.5 items-center rounded-full bg-[var(--accent-soft)] border border-white/80 px-2 text-[11px] font-bold text-[var(--accent-active)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+              >
+                02
+              </span>
+              <h2 class="text-[15px] font-bold tracking-[-0.01em] text-[var(--fg)]">对齐路线与导出设置</h2>
+            </div>
+            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-1">
               每次推理在独立子进程执行，结束自动回收全部显存与内存。
             </p>
           </div>
@@ -390,7 +405,7 @@ watch(
               <label
                 v-for="opt in depthOptions"
                 :key="opt.value"
-                class="rounded-lg border border-[var(--border)] px-3 py-2 cursor-pointer transition-colors has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+                class="btn-tactile rounded-2xl border border-white/75 bg-white/52 backdrop-blur-md px-3 py-2.5 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_2px_6px_rgba(48,26,36,0.04)] hover:bg-white/72 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)] has-[:checked]:shadow-[inset_0_1.5px_0_rgba(255,255,255,0.9),0_6px_16px_-4px_rgba(191,63,107,0.28)]"
                 :class="{ 'opacity-60 pointer-events-none': isRunning }"
               >
                 <div class="flex items-center gap-1.5">
@@ -411,7 +426,7 @@ watch(
           </div>
 
           <!-- 增强选项 -->
-          <div class="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-[12.5px]">
+          <div class="lg-well flex flex-col gap-2 rounded-2xl px-3.5 py-2.5 text-[12.5px]">
             <label class="flex items-center gap-2 cursor-pointer">
               <input
                 v-model="store.alignForm.qwenRescue"
@@ -444,11 +459,11 @@ watch(
                   :key="t.key"
                   type="button"
                   :disabled="isRunning"
-                  class="rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer"
+                  class="btn-tactile rounded-full border px-3 py-1 text-[12px] font-medium backdrop-blur-sm cursor-pointer"
                   :class="
                     enabledTracks.has(t.key)
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-active)]'
-                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-secondary)]'
+                      ? 'border-white/85 bg-[var(--accent-soft)] text-[var(--accent-active)] shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_2px_8px_-2px_rgba(191,63,107,0.26)]'
+                      : 'border-white/75 bg-white/52 text-[var(--fg-secondary)] hover:bg-white/78'
                   "
                   @click="toggleTrack(t.key)"
                 >
@@ -465,11 +480,11 @@ watch(
                   :key="fmt.key"
                   type="button"
                   :disabled="isRunning"
-                  class="rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer"
+                  class="btn-tactile rounded-full border px-3 py-1 text-[12px] font-medium backdrop-blur-sm cursor-pointer"
                   :class="
                     store.alignForm.formats.includes(fmt.key)
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-active)]'
-                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-secondary)]'
+                      ? 'border-white/85 bg-[var(--accent-soft)] text-[var(--accent-active)] shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_2px_8px_-2px_rgba(191,63,107,0.26)]'
+                      : 'border-white/75 bg-white/52 text-[var(--fg-secondary)] hover:bg-white/78'
                   "
                   @click="toggleFormat(fmt.key)"
                 >
@@ -488,12 +503,12 @@ watch(
                 :disabled="isRunning"
                 :placeholder="defaultOutdirHint"
                 aria-label="打轴完成后字幕输出目录"
-                class="flex-1 min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px] disabled:bg-[var(--surface-alt)]"
+                class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px] disabled:opacity-60"
               />
               <button
                 type="button"
                 :disabled="isRunning"
-                class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                class="btn-tactile btn-secondary-studio rounded-full px-3.5 py-1.5 text-[12.5px] font-medium disabled:opacity-45 cursor-pointer shrink-0"
                 @click="browseOutdir"
               >
                 目录…
@@ -527,15 +542,23 @@ watch(
         </section>
       </div>
 
-      <!-- 操作、进度条与两段式安全停止 -->
-      <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3">
+      <!-- 操作、进度条与烟熏暗色液态玻璃推理日志 -->
+      <section class="studio-card studio-card-refract p-5 flex flex-col gap-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2.5">
+            <span
+              class="inline-flex h-5.5 items-center rounded-full bg-[var(--accent-soft)] border border-white/80 px-2 text-[11px] font-bold text-[var(--accent-active)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+            >
+              03
+            </span>
+
             <button
               v-if="!isRunning"
               type="button"
               :disabled="!store.alignValidation.canStart"
-              class="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-2 text-[14px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+              class="btn-tactile btn-primary-glass lg-glare inline-flex items-center gap-2 rounded-full px-5.5 py-2 text-[14px] font-semibold disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+              @pointermove="onGlassPointerMove"
+              @pointerleave="onGlassPointerLeave"
               @click="store.startAlignment()"
             >
               <Play class="h-4 w-4 fill-current" />
@@ -545,11 +568,11 @@ watch(
             <button
               v-else
               type="button"
-              class="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-[13.5px] font-semibold transition-colors cursor-pointer"
+              class="btn-tactile inline-flex items-center gap-2 rounded-full border px-4.5 py-2 text-[13.5px] font-semibold backdrop-blur-md cursor-pointer"
               :class="
                 store.alignStatus === 'stopping'
-                  ? 'border-[var(--danger)] bg-[var(--danger)] text-white hover:opacity-90'
-                  : 'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[#f9dce4]'
+                  ? 'border-white/40 bg-[var(--danger)] text-white hover:opacity-90 shadow-sm'
+                  : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[#f9dce4]'
               "
               @click="store.requestStopAlignment()"
             >
@@ -579,13 +602,13 @@ watch(
           <div class="flex items-center gap-3 text-[12.5px]">
             <span
               v-if="isRunning || store.alignPercent > 0"
-              class="tabular-nums font-semibold text-[var(--fg-secondary)]"
+              class="rounded-full bg-white/60 border border-white/80 px-2.5 py-0.5 tabular-nums font-semibold text-[var(--fg-secondary)]"
             >
               {{ store.alignPercent }}% · 已用时 {{ formatElapsedSeconds(store.alignElapsedSec) }}
             </span>
             <button
               type="button"
-              class="text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
+              class="text-[12.5px] font-medium text-[var(--accent)] hover:underline underline-offset-4 cursor-pointer"
               @click="emit('openProject')"
             >
               已有工程文件？点此打开或拖入
@@ -596,10 +619,11 @@ watch(
         <!-- 进度条 -->
         <div
           v-if="isRunning || store.alignPercent > 0"
-          class="h-2 w-full rounded-full bg-[var(--surface-alt)] overflow-hidden border border-[var(--border)]"
+          class="h-2.5 w-full rounded-full bg-white/55 overflow-hidden border border-white/80 shadow-[inset_0_1px_2px_rgba(43,33,50,0.08)]"
         >
           <div
-            class="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+            class="h-full rounded-full bg-[linear-gradient(90deg,var(--accent)_0%,#ff9eb9_100%)] transition-[width] duration-300 ease-out"
+            :class="{ 'progress-shimmer': isRunning }"
             :style="{ width: `${Math.max(2, store.alignPercent)}%` }"
           />
         </div>
@@ -607,35 +631,40 @@ watch(
         <!-- 失败提示 -->
         <div
           v-if="store.alignError"
-          class="flex items-start gap-2 rounded-lg border border-[#efb9c6] bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[var(--danger)]"
+          class="flex items-start gap-2 rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] backdrop-blur-md px-3.5 py-2 text-[12.5px] text-[var(--danger)]"
         >
           <AlertTriangle class="h-4 w-4 mt-0.5 shrink-0" />
           <span class="break-all">{{ store.alignError }}</span>
         </div>
 
-        <!-- 折叠推理日志抽屉（延续 ui_theme.py 的深紫灰日志色板） -->
-        <div class="rounded-lg border border-[#3d3347] overflow-hidden bg-[#2a2230] text-[#f4edf7]">
+        <!-- 烟熏暗玫瑰液态玻璃推理日志抽屉 -->
+        <div class="rounded-2xl border border-white/15 overflow-hidden bg-[#2a1922]/88 backdrop-blur-xl text-[#fbf0f4] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_22px_-8px_rgba(40,18,28,0.34)]">
           <button
             type="button"
-            class="w-full flex items-center justify-between px-3 py-2 text-[12.5px] font-medium hover:bg-[#342a3b] transition-colors cursor-pointer"
+            class="w-full flex items-center justify-between px-3.5 py-2 text-[12.5px] font-medium hover:bg-white/8 transition-colors cursor-pointer"
             @click="logsExpanded = !logsExpanded"
           >
             <span class="flex items-center gap-2">
+              <span
+                class="h-2 w-2 rounded-full"
+                :class="isRunning ? 'bg-[#ffbbcc] shadow-[0_0_6px_rgba(255,187,204,0.9)]' : 'bg-[#a88997]'"
+                aria-hidden="true"
+              />
               <span>推理日志</span>
-              <span class="text-[#b9afc0] text-[11.5px] tabular-nums">
+              <span class="text-[#d4bcc7] text-[11.5px] tabular-nums">
                 ({{ store.alignLogs.length }} 条)
               </span>
             </span>
-            <ChevronUp v-if="logsExpanded" class="h-4 w-4 text-[#b9afc0]" />
-            <ChevronDown v-else class="h-4 w-4 text-[#b9afc0]" />
+            <ChevronUp v-if="logsExpanded" class="h-4 w-4 text-[#d4bcc7]" />
+            <ChevronDown v-else class="h-4 w-4 text-[#d4bcc7]" />
           </button>
 
           <div
             v-show="logsExpanded"
             ref="logScrollRef"
-            class="max-h-56 overflow-auto border-t border-[#3d3347] px-3 py-2 text-[12px] leading-relaxed tabular-nums space-y-0.5"
+            class="max-h-56 overflow-auto border-t border-white/12 bg-[#201219]/65 px-3.5 py-2.5 text-[12px] leading-relaxed tabular-nums space-y-0.5"
           >
-            <div v-if="!store.alignLogs.length" class="text-[#b9afc0]">
+            <div v-if="!store.alignLogs.length" class="text-[#d4bcc7]">
               点击「开始 AI 打轴」后，这里会实时输出阶段进度与模型日志。
             </div>
             <div
@@ -643,9 +672,9 @@ watch(
               :key="entry.id"
               class="break-all"
               :class="{
-                'text-[#ff9db4]': entry.level === 'ERROR' || entry.level === 'CRITICAL',
+                'text-[#ff9eb5]': entry.level === 'ERROR' || entry.level === 'CRITICAL',
                 'text-[#f4cd75]': entry.level === 'WARNING',
-                'text-[#f4edf7]': entry.level !== 'ERROR' && entry.level !== 'CRITICAL' && entry.level !== 'WARNING',
+                'text-[#fbf0f4]': entry.level !== 'ERROR' && entry.level !== 'CRITICAL' && entry.level !== 'WARNING',
               }"
             >
               {{ entry.message }}
@@ -657,7 +686,7 @@ watch(
       <!-- 最近打开的工程快捷入口 -->
       <section
         v-if="store.recentProjects.length > 0"
-        class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center gap-2"
+        class="studio-card px-4 py-3 flex flex-wrap items-center gap-2"
       >
         <span class="text-[12.5px] font-semibold text-[var(--fg-secondary)] shrink-0">
           最近打开的工程：
@@ -666,13 +695,13 @@ watch(
           <span
             v-for="item in store.recentProjects"
             :key="item.path"
-            class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] text-[12px]"
+            class="btn-secondary-studio inline-flex items-center rounded-full text-[12px]"
           >
             <button
               type="button"
               :disabled="isRunning"
               :title="item.path"
-              class="px-2.5 py-1 font-medium text-[var(--fg)] hover:text-[var(--accent-active)] disabled:opacity-45 cursor-pointer"
+              class="px-3 py-1 font-medium text-[var(--fg)] hover:text-[var(--accent-active)] disabled:opacity-45 cursor-pointer"
               @click="emit('openRecentProject', item.path)"
             >
               {{ item.name }}
@@ -680,7 +709,7 @@ watch(
             <button
               type="button"
               aria-label="从最近列表移除"
-              class="pr-2 py-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+              class="pr-2.5 py-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
               @click="store.dismissRecentProject(item.path)"
             >
               <X class="h-3 w-3" />

@@ -7,6 +7,7 @@ import EmptyWorkbench from './components/EmptyWorkbench.vue'
 import ExportDialog from './components/ExportDialog.vue'
 import GapFillDialog from './components/GapFillDialog.vue'
 import LineInspector from './components/LineInspector.vue'
+import LiquidGlassDefs from './components/LiquidGlassDefs.vue'
 import ShiftDialog from './components/ShiftDialog.vue'
 import SubtitleTable from './components/SubtitleTable.vue'
 import TopToolbar from './components/TopToolbar.vue'
@@ -326,7 +327,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-[var(--bg)] text-[var(--fg)] overflow-hidden relative">
+  <div class="h-screen w-screen flex flex-col bg-transparent text-[var(--fg)] overflow-hidden relative">
+    <LiquidGlassDefs />
+
     <TopToolbar
       @open-project="requestOpenProject()"
       @open-export="showExport = true"
@@ -348,7 +351,7 @@ onBeforeUnmount(() => {
       @go-align="store.activeTab = 'align'"
     />
 
-    <main v-else class="flex-1 min-h-0 flex flex-col gap-3 p-3.5 overflow-hidden">
+    <main v-else class="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3 overflow-hidden">
       <WaveformTimeline
         @open-gap-fill="showGapFill = true"
         @open-shift="showShift = true"
@@ -359,30 +362,60 @@ onBeforeUnmount(() => {
 
     <!-- 底部状态栏 -->
     <footer
-      class="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-1.5 text-[12px] flex items-center justify-between gap-3"
+      class="glass-bar border-t border-[var(--border)] px-4 py-1.5 text-[12px] flex items-center justify-between gap-3 shrink-0"
     >
-      <span
-        class="truncate font-medium"
-        :class="{
-          'text-[var(--fg-secondary)]': store.statusTone === 'info',
-          'text-[var(--success)]': store.statusTone === 'success',
-          'text-[var(--warning)]': store.statusTone === 'warning',
-          'text-[var(--danger)]': store.statusTone === 'error',
-        }"
-      >
-        {{ store.statusMessage }}
+      <span class="inline-flex items-center gap-2 min-w-0">
+        <span
+          class="h-2 w-2 rounded-full shrink-0"
+          :class="{
+            'bg-[var(--accent)]/60': store.statusTone === 'info',
+            'bg-[var(--mint)]': store.statusTone === 'success',
+            'bg-[#d4971a]': store.statusTone === 'warning',
+            'bg-[var(--danger)]': store.statusTone === 'error',
+          }"
+          aria-hidden="true"
+        />
+        <span
+          class="truncate font-medium"
+          :class="{
+            'text-[var(--fg-secondary)]': store.statusTone === 'info',
+            'text-[var(--success)]': store.statusTone === 'success',
+            'text-[var(--warning)]': store.statusTone === 'warning',
+            'text-[var(--danger)]': store.statusTone === 'error',
+          }"
+        >
+          {{ store.statusMessage }}
+        </span>
       </span>
-      <span class="text-[var(--fg-muted)] shrink-0 hidden sm:inline">
-        Ctrl+O 打开工程 · Ctrl+S 保存 · Space 试听 · Esc 停止打轴
+      <span class="text-[var(--fg-muted)] shrink-0 hidden sm:inline-flex items-center gap-2">
+        <span class="inline-flex items-center gap-1">
+          <kbd class="studio-kbd">Ctrl+O</kbd>
+          <span>打开工程</span>
+        </span>
+        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+        <span class="inline-flex items-center gap-1">
+          <kbd class="studio-kbd">Ctrl+S</kbd>
+          <span>保存</span>
+        </span>
+        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+        <span class="inline-flex items-center gap-1">
+          <kbd class="studio-kbd">Space</kbd>
+          <span>试听</span>
+        </span>
+        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+        <span class="inline-flex items-center gap-1">
+          <kbd class="studio-kbd">Esc</kbd>
+          <span>停止打轴</span>
+        </span>
       </span>
     </footer>
 
     <!-- 非遮挡拖放提示条（不遮住下方各轨道框，方便精准投放到对应轨道） -->
     <div
       v-if="isDragOver"
-      class="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-50"
+      class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50"
     >
-      <div class="rounded-full bg-[var(--accent)] px-4 py-1.5 shadow-md text-[12.5px] font-semibold text-white">
+      <div class="glass-capsule rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-white">
         {{
           store.dragHoverTarget
             ? `松开鼠标即可填入「${store.dragHoverTarget === 'media' ? '音视频文件' : TRACK_LABELS_ZH[store.dragHoverTarget]}」`
@@ -399,9 +432,9 @@ onBeforeUnmount(() => {
       aria-labelledby="track-drop-title"
       @close="onTrackDropDialogClose"
     >
-      <div class="p-5 space-y-4">
+      <div class="p-6 space-y-4">
         <div>
-          <h1 id="track-drop-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="track-drop-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             选择该文本文件的所属轨道
           </h1>
           <p class="mt-1 text-[13px] text-[var(--fg-secondary)] break-all">
@@ -413,38 +446,38 @@ onBeforeUnmount(() => {
           <button
             v-if="store.activeTab === 'align' || !store.project"
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('ja')"
           >
             日文歌词（主轨道）
           </button>
           <button
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('romaji')"
           >
             手工罗马音
           </button>
           <button
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('zh')"
           >
             中文字幕
           </button>
           <button
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('en')"
           >
             英文字幕
           </button>
         </div>
 
-        <div class="flex justify-end">
+        <div class="flex justify-end pt-1">
           <button
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] text-[var(--fg-secondary)] hover:bg-[var(--surface-alt)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer"
             @click="resolveTrackDrop('skip')"
           >
             取消此次拖入
@@ -467,19 +500,19 @@ onBeforeUnmount(() => {
       aria-labelledby="unsaved-title"
       @close="unsavedDialogRef && (unsavedDialogRef.returnValue = '')"
     >
-      <div class="p-5 space-y-4">
+      <div class="p-6 space-y-4">
         <div>
-          <h1 id="unsaved-title" class="text-[16px] font-bold text-[var(--fg)]">
+          <h1 id="unsaved-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
             当前工程有未保存的修改
           </h1>
           <p class="mt-1 text-[13px] text-[var(--fg-secondary)]">
             打开新工程前，要保存当前对「{{ store.projectName }}」的时间轴与译文修改吗？
           </p>
         </div>
-        <div class="flex items-center justify-end gap-2">
+        <div class="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] text-[var(--fg-secondary)] hover:bg-[var(--surface-alt)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer"
             @click="resolveUnsaved('discard')"
           >
             不保存直接打开
@@ -487,14 +520,14 @@ onBeforeUnmount(() => {
           <button
             type="button"
             autofocus
-            class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
             @click="resolveUnsaved('cancel')"
           >
             取消
           </button>
           <button
             type="button"
-            class="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] cursor-pointer"
+            class="btn-tactile btn-primary-glass rounded-full px-4.5 py-1.5 text-[13px] font-semibold cursor-pointer"
             @click="resolveUnsaved('save')"
           >
             保存并打开
