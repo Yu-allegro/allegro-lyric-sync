@@ -1,0 +1,1336 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager};
+use tempfile::Builder;
+
+use crate::audio_preview;
+use crate::project_io::{
+    self, LyricProject, ProjectPaths, ProjectTexts, SyncOutcome,
+};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+const STAGE_HINTS: &[(&str, &str, u8)] = &[
+    ("抽取音轨", "提取音频", 6),
+    ("快速对齐歌词", "快速对齐", 16),
+    ("分离人声", "分离人声", 24),
+    ("separator backend used", "分离人声", 34),
+    ("OWSM 对齐歌词", "OWSM 锚点对齐", 45),
+    ("VAD:", "分析人声区间", 58),
+    ("细化音节时间", "omniASR 细化音节", 70),
+    ("warm model reuse", "omniASR 细化音节", 70),
+    ("Qwen3", "Qwen3 低置信兜底", 82),
+    ("声谱吸附", "字级声谱吸附", 88),
+    ("문장 끝 꼬리", "修正句尾", 91),
+    ("멜로디 주석", "分析音高与调性", 95),
+];
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSettings {
+    #[serde(default)]
+    pub python_path_override: String,
+    #[serde(default)]
+    pub repo_root_override: String,
+    #[serde(default)]
+    pub env_file_override: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub python_path: String,
+    pub repo_root: String,
+    pub env_file_exists: bool,
+    pub env_file_path: String,
+    pub env_override: String,
+    pub bundled_source: bool,
+    pub ffmpeg_path: String,
+    pub ready: bool,
+    pub notes: Vec<String>,
+    pub python_override: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorResult {
+    pub exit_code: i32,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsPreviewResult {
+    pub line_count: usize,
+    pub preview: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAlignRequest {
+    pub media_path: String,
+    pub lyrics_path: String,
+    #[serde(default)]
+    pub romaji_path: String,
+    #[serde(default)]
+    pub zh_path: String,
+    #[serde(default)]
+    pub en_path: String,
+    pub depth: String,
+    pub tracks: String,
+    pub formats: Vec<String>,
+    #[serde(default)]
+    pub outdir: String,
+    #[serde(default)]
+    pub spectral_snap: bool,
+    #[serde(default = "default_true")]
+    pub qwen_rescue: bool,
+    #[serde(default = "default_true")]
+    pub auto_export: bool,
+    #[serde(default = "default_true")]
+    pub open_when_done: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub elapsed_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignLogEvent {
+    pub level: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignFinishedEvent {
+    pub status: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<LyricProject>,
+    #[serde(default)]
+    pub exported_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub export_error: Option<String>,
+    pub elapsed_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopAlignResult {
+    pub state: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveJob {
+    pub pid: u32,
+    pub cancel_file: PathBuf,
+    pub stop_requested: bool,
+    pub force_requested: bool,
+}
+
+#[derive(Default)]
+pub struct AlignRunnerState(pub Arc<Mutex<Option<ActiveJob>>>);
+
+impl AlignRunnerState {
+    pub fn kill_active_if_any(&self) {
+        let pid_opt = {
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(job) = guard.as_mut() {
+                job.force_requested = true;
+                let _ = fs::write(&job.cancel_file, b"stop");
+                Some(job.pid)
+            } else {
+                None
+            }
+        };
+        if let Some(pid) = pid_opt {
+            kill_process_tree(pid);
+        }
+    }
+}
+
+pub fn map_min_depth(depth: &str) -> Option<String> {
+    match depth.trim() {
+        "" | "auto" => None,
+        other => Some(other.to_string()),
+    }
+}
+
+pub fn match_stage_hint(line: &str) -> Option<(&'static str, u8)> {
+    for &(needle, stage, pct) in STAGE_HINTS {
+        if line.contains(needle) {
+            return Some((stage, pct));
+        }
+    }
+    None
+}
+
+fn parse_log_line(raw: &str) -> (String, String) {
+    let trimmed = raw.trim_end_matches(['\r', '\n']);
+    let stripped = trimmed.trim_start();
+    for prefix in ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"] {
+        if let Some(rest) = stripped.strip_prefix(prefix) {
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                return (prefix.to_string(), rest.trim_start().to_string());
+            }
+        }
+    }
+    ("INFO".to_string(), trimmed.to_string())
+}
+
+fn settings_file_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("desktop-settings.json"))
+}
+
+pub fn load_desktop_settings(app: &AppHandle) -> DesktopSettings {
+    let Some(path) = settings_file_path(app) else {
+        return DesktopSettings::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return DesktopSettings::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_desktop_settings(app: &AppHandle, settings: &DesktopSettings) -> Result<(), String> {
+    let Some(path) = settings_file_path(app) else {
+        return Err("无法确定应用配置目录".to_string());
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    }
+    let content =
+        serde_json::to_string_pretty(settings).map_err(|e| format!("序列化配置失败: {e}"))?;
+    fs::write(&path, content).map_err(|e| format!("保存配置失败: {e}"))?;
+    Ok(())
+}
+
+fn is_source_root(dir: &Path) -> bool {
+    dir.join("allegro_lyric_sync")
+        .join("job_process.py")
+        .is_file()
+}
+
+fn find_bundled_source_root(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(resolved) = app
+        .path()
+        .resolve("resources/py-runtime", BaseDirectory::Resource)
+    {
+        if is_source_root(&resolved) {
+            return Some(resolved);
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        for cand in [
+            res_dir.join("resources").join("py-runtime"),
+            res_dir.join("py-runtime"),
+        ] {
+            if is_source_root(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+pub fn find_repo_root(override_path: &str) -> Option<PathBuf> {
+    if !override_path.trim().is_empty() {
+        let candidate = project_io::resolve_clean_path(override_path);
+        if is_source_root(&candidate) {
+            return Some(candidate);
+        }
+    }
+    let mut seeds = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p) = exe.parent() {
+            seeds.push(p.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        seeds.push(cwd);
+    }
+    for seed in seeds {
+        let mut cur: Option<&Path> = Some(seed.as_path());
+        for _ in 0..7 {
+            let Some(dir) = cur else {
+                break;
+            };
+            if is_source_root(dir) {
+                return Some(dir.to_path_buf());
+            }
+            cur = dir.parent();
+        }
+    }
+    None
+}
+
+pub fn find_repo_root_for_app(app: Option<&AppHandle>, override_path: &str) -> (Option<PathBuf>, bool) {
+    if !override_path.trim().is_empty() {
+        let candidate = project_io::resolve_clean_path(override_path);
+        if is_source_root(&candidate) {
+            return (Some(candidate), false);
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    if let Some(handle) = app {
+        if let Some(bundled) = find_bundled_source_root(handle) {
+            return (Some(bundled), true);
+        }
+    }
+    if let Some(ws) = find_repo_root("") {
+        return (Some(ws), false);
+    }
+    if let Some(handle) = app {
+        if let Some(bundled) = find_bundled_source_root(handle) {
+            return (Some(bundled), true);
+        }
+    }
+    (None, false)
+}
+
+pub fn find_env_file(
+    app: Option<&AppHandle>,
+    settings: &DesktopSettings,
+    repo_root: Option<&Path>,
+) -> Option<PathBuf> {
+    if !settings.env_file_override.trim().is_empty() {
+        let cand = project_io::resolve_clean_path(&settings.env_file_override);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    if let Some(handle) = app {
+        if let Ok(cfg) = handle.path().app_config_dir() {
+            let cand = cfg.join(".env");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Some(root) = repo_root {
+        let cand = root.join(".env");
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent();
+        for _ in 0..5 {
+            let Some(dir) = cur else {
+                break;
+            };
+            let cand = dir.join(".env");
+            if cand.is_file() {
+                return Some(cand);
+            }
+            cur = dir.parent();
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in [cwd.as_path(), cwd.parent().unwrap_or(&cwd)] {
+            let cand = anc.join(".env");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let fallback = Path::new(r"D:\视频\pjsk-lyric-sync\.env");
+        if fallback.is_file() {
+            return Some(fallback.to_path_buf());
+        }
+    }
+    None
+}
+
+fn read_python_override_file(path: &Path) -> Option<PathBuf> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return None;
+    };
+    let stripped = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    for line in stripped.lines() {
+        let t = line.trim();
+        if !t.is_empty() && !t.starts_with('#') {
+            return Some(PathBuf::from(t));
+        }
+    }
+    None
+}
+
+fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        for name in names {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+pub fn find_python(override_path: &str, repo_root: Option<&Path>) -> (Option<PathBuf>, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+
+    if !override_path.trim().is_empty() {
+        candidates.push((
+            "自定义设置".to_string(),
+            project_io::resolve_clean_path(override_path),
+        ));
+    }
+    if let Some(root) = repo_root {
+        if let Some(p) = read_python_override_file(&root.join("python-path.txt")) {
+            candidates.push(("仓库 python-path.txt".to_string(), p));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(p) = read_python_override_file(&dir.join("python-path.txt")) {
+                candidates.push(("程序同级 python-path.txt".to_string(), p));
+            }
+        }
+    }
+    if let Some(root) = repo_root {
+        if cfg!(windows) {
+            candidates.push((
+                "仓库 .venv".to_string(),
+                root.join(".venv").join("Scripts").join("python.exe"),
+            ));
+        } else {
+            candidates.push((
+                "仓库 .venv".to_string(),
+                root.join(".venv").join("bin").join("python"),
+            ));
+        }
+    }
+    if cfg!(windows) {
+        candidates.push((
+            "默认 Everyric2 环境".to_string(),
+            PathBuf::from(r"D:\Everyric2-master\.venv\Scripts\python.exe"),
+        ));
+        if let Some(p) = find_in_path(&["python.exe"]) {
+            candidates.push(("系统 PATH".to_string(), p));
+        }
+    } else if let Some(p) = find_in_path(&["python3", "python"]) {
+        candidates.push(("系统 PATH".to_string(), p));
+    }
+
+    for (source, cand) in candidates {
+        if cand.is_file() {
+            notes.push(format!("已定位 Python（{source}）：{}", cand.display()));
+            return (Some(cand), notes);
+        }
+        notes.push(format!("未找到（{source}）：{}", cand.display()));
+    }
+    (None, notes)
+}
+
+fn check_ffmpeg_available(ffmpeg_cmd: &str) -> bool {
+    let p = Path::new(ffmpeg_cmd);
+    if p.components().count() > 1 {
+        return p.is_file();
+    }
+    if cfg!(windows) {
+        find_in_path(&["ffmpeg.exe", "ffmpeg"]).is_some()
+    } else {
+        find_in_path(&["ffmpeg"]).is_some()
+    }
+}
+
+pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -> RuntimeInfo {
+    let (repo_root, bundled_source) = find_repo_root_for_app(app, &settings.repo_root_override);
+    let (python_opt, mut notes) = find_python(&settings.python_path_override, repo_root.as_deref());
+    let env_file = find_env_file(app, settings, repo_root.as_deref());
+    let env_file_exists = env_file.is_some();
+    let ffmpeg_cmd = audio_preview::find_ffmpeg();
+    let ffmpeg_ok = check_ffmpeg_available(&ffmpeg_cmd);
+
+    if repo_root.is_none() {
+        notes.push("未定位到 allegro_lyric_sync 代码目录".to_string());
+    }
+    if !env_file_exists {
+        notes.push("未检测到 .env 模型路径配置文件（可在下方指定，或仅使用系统环境变量）".to_string());
+    }
+    if !ffmpeg_ok {
+        notes.push("未检测到 ffmpeg，无法抽取视频音轨".to_string());
+    }
+
+    let ready = python_opt.is_some() && repo_root.is_some() && ffmpeg_ok;
+    RuntimeInfo {
+        python_path: python_opt
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        repo_root: repo_root
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        env_file_exists,
+        env_file_path: env_file
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        env_override: settings.env_file_override.clone(),
+        bundled_source,
+        ffmpeg_path: if ffmpeg_ok { ffmpeg_cmd } else { String::new() },
+        ready,
+        notes,
+        python_override: settings.python_path_override.clone(),
+    }
+}
+
+pub fn detect_runtime(app: &AppHandle) -> RuntimeInfo {
+    let settings = load_desktop_settings(app);
+    build_runtime_info(Some(app), &settings)
+}
+
+pub fn save_runtime_settings_impl(
+    app: &AppHandle,
+    python_path: String,
+    env_file_path: Option<String>,
+) -> Result<RuntimeInfo, String> {
+    let trimmed_py = python_path.trim().to_string();
+    if !trimmed_py.is_empty() && !project_io::resolve_clean_path(&trimmed_py).is_file() {
+        return Err(format!("指定的 Python 解释器不存在：{}", trimmed_py));
+    }
+    let mut settings = load_desktop_settings(app);
+    settings.python_path_override = trimmed_py;
+    if let Some(raw_env) = env_file_path {
+        let trimmed_env = raw_env.trim().to_string();
+        if !trimmed_env.is_empty() && !project_io::resolve_clean_path(&trimmed_env).is_file() {
+            return Err(format!("指定的 .env 配置文件不存在：{}", trimmed_env));
+        }
+        settings.env_file_override = trimmed_env;
+    }
+    save_desktop_settings(app, &settings)?;
+    Ok(build_runtime_info(Some(app), &settings))
+}
+
+fn configure_python_command(
+    python_exe: &Path,
+    repo_root: &Path,
+    env_file: Option<&Path>,
+) -> Command {
+    let mut cmd = Command::new(python_exe);
+    cmd.current_dir(repo_root);
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    if let Some(env_path) = env_file {
+        cmd.env("ALLEGRO_SYNC_ENV", env_path);
+    }
+
+    let root_str = repo_root.to_string_lossy().into_owned();
+    let existing = std::env::var_os("PYTHONPATH").unwrap_or_default();
+    let combined = if existing.is_empty() {
+        root_str
+    } else {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        format!("{root_str}{sep}{}", existing.to_string_lossy())
+    };
+    cmd.env("PYTHONPATH", combined);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+pub fn run_doctor_sync(app: &AppHandle) -> Result<DoctorResult, String> {
+    let settings = load_desktop_settings(app);
+    let (repo_opt, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
+    let repo_root = repo_opt.ok_or_else(|| "未能定位 allegro_lyric_sync 源码目录".to_string())?;
+    let (python_opt, _) = find_python(&settings.python_path_override, Some(&repo_root));
+    let python_exe =
+        python_opt.ok_or_else(|| "未能找到可用的 Python 解释器，请先在环境设置中指定".to_string())?;
+    let env_file = find_env_file(Some(app), &settings, Some(&repo_root));
+
+    let mut cmd = configure_python_command(&python_exe, &repo_root, env_file.as_deref());
+    cmd.args(["-u", "-m", "allegro_lyric_sync.cli", "doctor"]);
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法启动环境自检进程: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = if stderr.trim().is_empty() {
+        stdout.into_owned()
+    } else if stdout.trim().is_empty() {
+        stderr.into_owned()
+    } else {
+        format!("{stdout}\n{stderr}")
+    };
+    Ok(DoctorResult {
+        exit_code: output.status.code().unwrap_or(-1),
+        output: combined.trim().to_string(),
+    })
+}
+
+pub fn preview_lyrics_file(path: &str) -> Result<LyricsPreviewResult, String> {
+    let resolved = project_io::resolve_clean_path(path);
+    let lines = project_io::read_track_lines(&resolved)?;
+    let preview = lines.iter().take(2).cloned().collect();
+    Ok(LyricsPreviewResult {
+        line_count: lines.len(),
+        preview,
+    })
+}
+
+pub fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+}
+
+pub fn start_align_impl(
+    app: &AppHandle,
+    runner: &AlignRunnerState,
+    req: StartAlignRequest,
+) -> Result<(), String> {
+    {
+        let guard = runner.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return Err("当前已有打轴任务正在运行，请等待完成或先停止".to_string());
+        }
+    }
+
+    let settings = load_desktop_settings(app);
+    let (repo_opt, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
+    let repo_root =
+        repo_opt.ok_or_else(|| "未能定位 allegro_lyric_sync 源码目录，请检查工作区或安装包资源".to_string())?;
+    let (python_opt, _) = find_python(&settings.python_path_override, Some(&repo_root));
+    let python_exe = python_opt
+        .ok_or_else(|| "未能找到可用的 Python 解释器，请点击右上角「环境体检」配置路径".to_string())?;
+    let env_file = find_env_file(Some(app), &settings, Some(&repo_root));
+
+    let media_resolved = project_io::resolve_clean_path(&req.media_path);
+    if req.media_path.trim().is_empty() || !media_resolved.is_file() {
+        return Err("请选择有效的音频或视频文件".to_string());
+    }
+    if req.lyrics_path.trim().is_empty() {
+        return Err("请选择日文歌词文件".to_string());
+    }
+
+    let lyrics_resolved = project_io::resolve_clean_path(&req.lyrics_path);
+    let ja_lines = project_io::read_track_lines(&lyrics_resolved)?;
+    if ja_lines.is_empty() {
+        return Err("日文歌词文件为空，请检查内容后重试".to_string());
+    }
+
+    let romaji_lines = if req.romaji_path.trim().is_empty() {
+        None
+    } else {
+        Some(project_io::read_track_lines(&project_io::resolve_clean_path(
+            &req.romaji_path,
+        ))?)
+    };
+    let zh_lines = if req.zh_path.trim().is_empty() {
+        None
+    } else {
+        Some(project_io::read_track_lines(&project_io::resolve_clean_path(
+            &req.zh_path,
+        ))?)
+    };
+    let en_lines = if req.en_path.trim().is_empty() {
+        None
+    } else {
+        Some(project_io::read_track_lines(&project_io::resolve_clean_path(
+            &req.en_path,
+        ))?)
+    };
+
+    let track_errors = project_io::validate_track_lines(
+        &ja_lines,
+        romaji_lines.as_deref(),
+        zh_lines.as_deref(),
+        en_lines.as_deref(),
+    );
+    if !track_errors.is_empty() {
+        return Err(track_errors.join("；"));
+    }
+
+    project_io::parse_tracks(&req.tracks)?;
+    if req.formats.is_empty() {
+        return Err("请至少选择一种输出字幕格式".to_string());
+    }
+
+    let original_media = project_io::media_identity(&req.media_path);
+    let aligned_lyrics = project_io::lyric_digest(&ja_lines);
+
+    let work_dir = Builder::new()
+        .prefix("allegro_tauri_job_")
+        .tempdir()
+        .map_err(|e| format!("创建临时工作目录失败: {e}"))?;
+
+    let request_path = work_dir.path().join("request.json");
+    let response_path = work_dir.path().join("response.json");
+    let cancel_path = work_dir.path().join("cancel");
+    let log_path = work_dir.path().join("worker.log");
+
+    let request_payload = serde_json::json!({
+        "media_path": media_resolved.to_string_lossy(),
+        "lyric_texts": ja_lines,
+        "language": "ja",
+        "min_depth": map_min_depth(&req.depth),
+        "with_melody": true,
+        "spectral_snap": req.spectral_snap,
+        "qwen_rescue": req.qwen_rescue,
+    });
+    fs::write(
+        &request_path,
+        serde_json::to_string(&request_payload).map_err(|e| format!("生成任务参数失败: {e}"))?,
+    )
+    .map_err(|e| format!("写入任务参数失败: {e}"))?;
+
+    let log_writer = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&log_path)
+        .map_err(|e| format!("创建日志文件失败: {e}"))?;
+    let log_err = log_writer
+        .try_clone()
+        .map_err(|e| format!("复制日志句柄失败: {e}"))?;
+
+    let mut cmd = configure_python_command(&python_exe, &repo_root, env_file.as_deref());
+    cmd.args([
+        "-u",
+        "-m",
+        "allegro_lyric_sync.job_process",
+        &work_dir.path().to_string_lossy(),
+    ]);
+    cmd.stdout(Stdio::from(log_writer));
+    cmd.stderr(Stdio::from(log_err));
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 Python 打轴进程失败: {e}"))?;
+    let pid = child.id();
+
+    {
+        let mut guard = runner.0.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(ActiveJob {
+            pid,
+            cancel_file: cancel_path,
+            stop_requested: false,
+            force_requested: false,
+        });
+    }
+
+    let state_arc = Arc::clone(&runner.0);
+    let app_handle = app.clone();
+
+    thread::spawn(move || {
+        // Keep TempDir alive for the full lifetime of the job thread.
+        let _keep_dir = work_dir;
+        run_job_monitor(
+            app_handle,
+            state_arc,
+            child,
+            pid,
+            log_path,
+            response_path,
+            req,
+            ja_lines,
+            romaji_lines,
+            zh_lines,
+            en_lines,
+            original_media,
+            aligned_lyrics,
+        );
+    });
+
+    Ok(())
+}
+
+fn drain_log_updates(
+    reader: &mut fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    app: &AppHandle,
+    highest_pct: &mut u8,
+    current_stage: &mut String,
+    started: Instant,
+    final_flush: bool,
+) {
+    if reader.seek(SeekFrom::Start(*offset)).is_err() {
+        return;
+    }
+    let mut chunk = Vec::new();
+    if reader.read_to_end(&mut chunk).is_err() {
+        return;
+    }
+    if !chunk.is_empty() {
+        *offset += chunk.len() as u64;
+        pending.extend_from_slice(&chunk);
+    }
+
+    let mut start = 0;
+    for i in 0..pending.len() {
+        if pending[i] == b'\n' {
+            let line_bytes = &pending[start..i];
+            emit_log_bytes(
+                line_bytes,
+                app,
+                highest_pct,
+                current_stage,
+                started.elapsed().as_secs(),
+            );
+            start = i + 1;
+        }
+    }
+    if start > 0 {
+        pending.drain(0..start);
+    }
+    if final_flush && !pending.is_empty() {
+        emit_log_bytes(
+            pending,
+            app,
+            highest_pct,
+            current_stage,
+            started.elapsed().as_secs(),
+        );
+        pending.clear();
+    }
+}
+
+fn emit_log_bytes(
+    bytes: &[u8],
+    app: &AppHandle,
+    highest_pct: &mut u8,
+    current_stage: &mut String,
+    elapsed_sec: u64,
+) {
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim().is_empty() {
+        return;
+    }
+    let (level, message) = parse_log_line(&text);
+    if !message.is_empty() {
+        let _ = app.emit("align://log", AlignLogEvent { level, message: message.clone() });
+    }
+    if let Some((stage, pct)) = match_stage_hint(&text) {
+        if pct >= *highest_pct {
+            *highest_pct = pct;
+            *current_stage = stage.to_string();
+            let _ = app.emit(
+                "align://progress",
+                AlignProgressEvent {
+                    stage: current_stage.clone(),
+                    percent: *highest_pct,
+                    elapsed_sec,
+                },
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_job_monitor(
+    app: AppHandle,
+    state: Arc<Mutex<Option<ActiveJob>>>,
+    mut child: Child,
+    pid: u32,
+    log_path: PathBuf,
+    response_path: PathBuf,
+    req: StartAlignRequest,
+    ja_lines: Vec<String>,
+    romaji_lines: Option<Vec<String>>,
+    zh_lines: Option<Vec<String>>,
+    en_lines: Option<Vec<String>>,
+    original_media: Value,
+    aligned_lyrics: String,
+) {
+    let started = Instant::now();
+    let mut highest_pct: u8 = 2;
+    let mut current_stage = "启动推理环境".to_string();
+    let _ = app.emit(
+        "align://progress",
+        AlignProgressEvent {
+            stage: current_stage.clone(),
+            percent: highest_pct,
+            elapsed_sec: 0,
+        },
+    );
+
+    let mut log_reader = fs::File::open(&log_path).ok();
+    let mut offset: u64 = 0;
+    let mut pending: Vec<u8> = Vec::new();
+    let mut last_tick_emit = Instant::now();
+    let mut exit_code: Option<i32> = None;
+
+    loop {
+        if let Some(ref mut r) = log_reader {
+            drain_log_updates(
+                r,
+                &mut offset,
+                &mut pending,
+                &app,
+                &mut highest_pct,
+                &mut current_stage,
+                started,
+                false,
+            );
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_code = status.code();
+                break;
+            }
+            Ok(None) => {
+                if last_tick_emit.elapsed() >= Duration::from_secs(1) {
+                    last_tick_emit = Instant::now();
+                    let _ = app.emit(
+                        "align://progress",
+                        AlignProgressEvent {
+                            stage: current_stage.clone(),
+                            percent: highest_pct,
+                            elapsed_sec: started.elapsed().as_secs(),
+                        },
+                    );
+                }
+                thread::sleep(Duration::from_millis(120));
+            }
+            Err(_) => break,
+        }
+    }
+
+    if let Some(ref mut r) = log_reader {
+        drain_log_updates(
+            r,
+            &mut offset,
+            &mut pending,
+            &app,
+            &mut highest_pct,
+            &mut current_stage,
+            started,
+            true,
+        );
+    }
+
+    let (force_requested, stop_requested) = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let flags = guard
+            .as_ref()
+            .map(|j| (j.force_requested, j.stop_requested))
+            .unwrap_or((false, false));
+        *guard = None;
+        flags
+    };
+
+    // Ensure no child ffmpeg/OWSM subprocess survived.
+    if force_requested {
+        kill_process_tree(pid);
+    }
+
+    let elapsed_sec = started.elapsed().as_secs();
+
+    if force_requested {
+        let _ = app.emit(
+            "align://finished",
+            AlignFinishedEvent {
+                status: "cancelled".to_string(),
+                message: "已强制终止打轴进程并清理资源".to_string(),
+                error: None,
+                project: None,
+                exported_files: Vec::new(),
+                export_error: None,
+                elapsed_sec,
+            },
+        );
+        return;
+    }
+
+    if !response_path.is_file() {
+        let msg = if stop_requested {
+            "已在停止请求后退出打轴流程".to_string()
+        } else {
+            format!(
+                "打轴进程异常退出（退出码 {}），请展开下方日志查看详情",
+                exit_code.unwrap_or(-1)
+            )
+        };
+        let _ = app.emit(
+            "align://finished",
+            AlignFinishedEvent {
+                status: if stop_requested { "cancelled" } else { "error" }.to_string(),
+                message: msg.clone(),
+                error: if stop_requested { None } else { Some(msg) },
+                project: None,
+                exported_files: Vec::new(),
+                export_error: None,
+                elapsed_sec,
+            },
+        );
+        return;
+    }
+
+    let raw_resp = match fs::read_to_string(&response_path) {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = format!("读取打轴结果失败: {e}");
+            let _ = app.emit(
+                "align://finished",
+                AlignFinishedEvent {
+                    status: "error".to_string(),
+                    message: msg.clone(),
+                    error: Some(msg),
+                    project: None,
+                    exported_files: Vec::new(),
+                    export_error: None,
+                    elapsed_sec,
+                },
+            );
+            return;
+        }
+    };
+
+    let resp_json: Value = match serde_json::from_str(&raw_resp) {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("解析打轴结果 JSON 失败: {e}");
+            let _ = app.emit(
+                "align://finished",
+                AlignFinishedEvent {
+                    status: "error".to_string(),
+                    message: msg.clone(),
+                    error: Some(msg),
+                    project: None,
+                    exported_files: Vec::new(),
+                    export_error: None,
+                    elapsed_sec,
+                },
+            );
+            return;
+        }
+    };
+
+    let resp_status = resp_json
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("error");
+
+    if resp_status == "cancelled" {
+        let _ = app.emit(
+            "align://finished",
+            AlignFinishedEvent {
+                status: "cancelled".to_string(),
+                message: "已在安全阶段边界停止打轴并释放显存".to_string(),
+                error: None,
+                project: None,
+                exported_files: Vec::new(),
+                export_error: None,
+                elapsed_sec,
+            },
+        );
+        return;
+    }
+
+    if resp_status != "ok" || exit_code != Some(0) {
+        let err_text = resp_json
+            .get("error")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("打轴失败（退出码 {}）", exit_code.unwrap_or(-1)));
+        let _ = app.emit(
+            "align://finished",
+            AlignFinishedEvent {
+                status: "error".to_string(),
+                message: err_text.clone(),
+                error: Some(err_text),
+                project: None,
+                exported_files: Vec::new(),
+                export_error: None,
+                elapsed_sec,
+            },
+        );
+        return;
+    }
+
+    let outcome: SyncOutcome = match resp_json
+        .get("outcome")
+        .cloned()
+        .ok_or_else(|| "缺少对齐结果".to_string())
+        .and_then(|v| serde_json::from_value(v).map_err(|e| format!("对齐结果结构无效: {e}")))
+    {
+        Ok(o) => o,
+        Err(err_text) => {
+            let _ = app.emit(
+                "align://finished",
+                AlignFinishedEvent {
+                    status: "error".to_string(),
+                    message: err_text.clone(),
+                    error: Some(err_text),
+                    project: None,
+                    exported_files: Vec::new(),
+                    export_error: None,
+                    elapsed_sec,
+                },
+            );
+            return;
+        }
+    };
+
+    let project = LyricProject {
+        paths: ProjectPaths {
+            media: req.media_path.clone(),
+            lyrics: req.lyrics_path.clone(),
+            romaji: req.romaji_path.clone(),
+            zh: req.zh_path.clone(),
+            en: req.en_path.clone(),
+        },
+        texts: ProjectTexts {
+            ja: ja_lines,
+            romaji: romaji_lines,
+            zh: zh_lines,
+            en: en_lines,
+        },
+        tracks: req.tracks.clone(),
+        formats: req.formats.clone(),
+        depth: req.depth.clone(),
+        outdir: req.outdir.clone(),
+        open_when_done: req.open_when_done,
+        outcome: Some(outcome),
+        aligned_media: original_media,
+        aligned_lyrics,
+    };
+
+    if let Err(err_text) = project_io::validate_project(&project) {
+        let _ = app.emit(
+            "align://finished",
+            AlignFinishedEvent {
+                status: "error".to_string(),
+                message: err_text.clone(),
+                error: Some(err_text),
+                project: None,
+                exported_files: Vec::new(),
+                export_error: None,
+                elapsed_sec,
+            },
+        );
+        return;
+    }
+
+    let _ = app.emit(
+        "align://progress",
+        AlignProgressEvent {
+            stage: "打轴完成".to_string(),
+            percent: 100,
+            elapsed_sec,
+        },
+    );
+
+    let mut exported_files = Vec::new();
+    let mut export_error = None;
+    if req.auto_export {
+        match project_io::export_project(&project) {
+            Ok(files) => {
+                exported_files = files;
+                if req.open_when_done {
+                    if let Some(first) = exported_files.first() {
+                        let _ = crate::open_folder_path(first);
+                    }
+                }
+            }
+            Err(err) => {
+                export_error = Some(err);
+            }
+        }
+    }
+
+    let seg_count = project
+        .outcome
+        .as_ref()
+        .map(|o| o.segments.len())
+        .unwrap_or(0);
+    let summary = if let Some(ref e) = export_error {
+        format!("打轴完成（共 {seg_count} 句），但自动导出字幕失败：{e}")
+    } else if !exported_files.is_empty() {
+        format!(
+            "打轴完成（共 {seg_count} 句），已导出 {} 个字幕文件",
+            exported_files.len()
+        )
+    } else {
+        format!("打轴完成（共 {seg_count} 句），已自动载入校对工作台")
+    };
+
+    let _ = app.emit(
+        "align://finished",
+        AlignFinishedEvent {
+            status: "ok".to_string(),
+            message: summary,
+            error: None,
+            project: Some(project),
+            exported_files,
+            export_error,
+            elapsed_sec,
+        },
+    );
+}
+
+pub fn stop_align_impl(runner: &AlignRunnerState, force: bool) -> Result<StopAlignResult, String> {
+    let mut guard = runner.0.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(job) = guard.as_mut() else {
+        return Ok(StopAlignResult {
+            state: "idle".to_string(),
+            message: "当前没有正在运行的打轴任务".to_string(),
+        });
+    };
+
+    if force || job.stop_requested {
+        job.force_requested = true;
+        let pid = job.pid;
+        drop(guard);
+        kill_process_tree(pid);
+        return Ok(StopAlignResult {
+            state: "forced".to_string(),
+            message: "已强制终止打轴进程树".to_string(),
+        });
+    }
+
+    job.stop_requested = true;
+    fs::write(&job.cancel_file, b"stop")
+        .map_err(|e| format!("写入停止标记失败: {e}"))?;
+    Ok(StopAlignResult {
+        state: "graceful".to_string(),
+        message: "已请求安全停止，正在等待当前阶段结束并释放显存（再点一次可强制终止）".to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn min_depth_maps_auto_to_none() {
+        assert_eq!(map_min_depth("auto"), None);
+        assert_eq!(map_min_depth(""), None);
+        assert_eq!(map_min_depth("heavy"), Some("heavy".to_string()));
+        assert_eq!(map_min_depth("fast"), Some("fast".to_string()));
+    }
+
+    #[test]
+    fn stage_hints_advance_monotonically() {
+        let lines = [
+            "INFO 抽取音轨 24kHz",
+            "INFO 分离人声中...",
+            "INFO OWSM 对齐歌词 41 行",
+            "INFO 细化音节时间...",
+            "INFO Qwen3 兜底 2 行",
+            "INFO 멜로디 주석 완료",
+        ];
+        let mut prev = 0;
+        for line in lines {
+            let (_stage, pct) = match_stage_hint(line).expect("stage match");
+            assert!(pct > prev, "expected {pct} > {prev} for {line}");
+            prev = pct;
+        }
+    }
+
+    #[test]
+    fn detect_runtime_finds_repo_and_python() {
+        let repo = find_repo_root("").expect("find repo root");
+        assert!(repo.join("allegro_lyric_sync").join("job_process.py").is_file());
+        let (py, _notes) = find_python("", Some(&repo));
+        assert!(py.is_some(), "expected a usable python interpreter");
+    }
+
+    #[test]
+    fn process_runner_handles_cancel_file_and_response() {
+        let repo = find_repo_root("").expect("repo");
+        let (py_opt, _) = find_python("", Some(&repo));
+        let py = py_opt.expect("python");
+
+        let dir = Builder::new().prefix("allegro_test_job_").tempdir().unwrap();
+        let cancel_file = dir.path().join("cancel");
+        let response_file = dir.path().join("response.json");
+        let log_file = dir.path().join("worker.log");
+
+        let log_w = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_file)
+            .unwrap();
+        let log_e = log_w.try_clone().unwrap();
+
+        let script = r#"
+import json, pathlib, sys, time
+work = pathlib.Path(sys.argv[1])
+print("INFO 抽取音轨", flush=True)
+for _ in range(40):
+    if (work / "cancel").exists():
+        (work / "response.json").write_text(json.dumps({"status": "cancelled"}), encoding="utf-8")
+        raise SystemExit(0)
+    time.sleep(0.05)
+(work / "response.json").write_text(json.dumps({"status": "timeout"}), encoding="utf-8")
+"#;
+
+        let mut cmd = configure_python_command(&py, &repo, None);
+        cmd.args(["-u", "-c", script, &dir.path().to_string_lossy()]);
+        cmd.stdout(Stdio::from(log_w));
+        cmd.stderr(Stdio::from(log_e));
+
+        let mut child = cmd.spawn().expect("spawn test python");
+        thread::sleep(Duration::from_millis(120));
+        fs::write(&cancel_file, b"stop").unwrap();
+        let status = child.wait().expect("wait");
+        assert!(status.success());
+
+        let resp: Value =
+            serde_json::from_str(&fs::read_to_string(&response_file).unwrap()).unwrap();
+        assert_eq!(resp.get("status").and_then(|v| v.as_str()), Some("cancelled"));
+        let log_txt = fs::read_to_string(&log_file).unwrap();
+        assert!(log_txt.contains("抽取音轨"));
+    }
+
+    #[test]
+    fn find_env_file_locates_repo_env_or_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_env = dir.path().join("custom.env");
+        fs::write(&fake_env, "HF_HOME=D:/models\n").unwrap();
+        let settings = DesktopSettings {
+            env_file_override: fake_env.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let found = find_env_file(None, &settings, None);
+        assert_eq!(found.as_deref(), Some(fake_env.as_path()));
+    }
+}

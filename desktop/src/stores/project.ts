@@ -1,0 +1,1097 @@
+import { computed, ref, watch } from 'vue'
+import { defineStore } from 'pinia'
+import type { Update } from '@tauri-apps/plugin-updater'
+import {
+  checkAppUpdate,
+  checkExportConflictsCommand,
+  checkMediaStatusCommand,
+  detectRuntimeCommand,
+  exportProjectCommand,
+  importTrackFileCommand,
+  localFileToAssetUrl,
+  openFolderCommand,
+  openProjectCommand,
+  pickMediaFile,
+  pickProjectFile,
+  pickSaveProjectPath,
+  pickTrackTextFile,
+  prepareWaveformCommand,
+  previewLyricsFileCommand,
+  relaunchApp,
+  saveProjectCommand,
+  saveRuntimeSettingsCommand,
+  startAlignCommand,
+  stopAlignCommand,
+} from '../api/bridge'
+import type {
+  AlignDepth,
+  AlignFinishedEvent,
+  AlignStatus,
+  AvailableUpdateInfo,
+  ExportFormatKey,
+  LyricProject,
+  RuntimeInfo,
+  Segment,
+  WaveformPayload,
+  WorkbenchTab,
+} from '../types/project'
+import { validateAlignForm } from '../utils/alignValidation'
+import type { DropTargetKey } from '../utils/dropRouting'
+import {
+  loadAlignPrefs,
+  loadRecentProjects,
+  recordRecentProject,
+  removeRecentProject,
+  saveAlignPrefs,
+  type RecentProjectItem,
+} from '../utils/preferences'
+import {
+  TimingHistory,
+  cloneSegments,
+  fillTextGaps,
+  formatIndexRange,
+  nudgeSegment,
+  shiftSegments,
+  updateSegmentTiming,
+} from '../utils/timing'
+
+export const LOW_CONFIDENCE_THRESHOLD = 0.25
+
+export type PlayMode = 'idle' | 'line' | 'continuous'
+
+export interface PlayRequest {
+  id: number
+  mode: 'line' | 'continuous'
+  startTime: number
+  stopTime: number | null
+}
+
+export const useProjectStore = defineStore('project', () => {
+  const filePath = ref<string>('')
+  const project = ref<LyricProject | null>(null)
+  const dirty = ref(false)
+  const mediaExists = ref(false)
+  const reuseError = ref('')
+
+  const selectedIndices = ref<number[]>([])
+  const activeIndex = ref<number | null>(null)
+  const selectionAnchor = ref<number | null>(null)
+
+  const lowConfidenceOnly = ref(false)
+  const searchQuery = ref('')
+
+  const waveform = ref<WaveformPayload | null>(null)
+  const waveformLoading = ref(false)
+  const waveformError = ref('')
+  const audioSrc = ref('')
+
+  const playhead = ref(0)
+  const isPlaying = ref(false)
+  const playMode = ref<PlayMode>('idle')
+  const playRequest = ref<PlayRequest | null>(null)
+  const stopRequestId = ref(0)
+
+  const history = new TimingHistory(60)
+  const historyTick = ref(0)
+
+  const activeTab = ref<WorkbenchTab>('align')
+  const runtime = ref<RuntimeInfo | null>(null)
+  const savedPrefs = loadAlignPrefs()
+  const alignForm = ref({
+    mediaPath: '',
+    lyricsPath: '',
+    lyricsCount: 0,
+    lyricsSample: [] as string[],
+    lyricsError: '',
+    romajiPath: '',
+    romajiCount: null as number | null,
+    romajiError: '',
+    zhPath: '',
+    zhCount: null as number | null,
+    zhError: '',
+    enPath: '',
+    enCount: null as number | null,
+    enError: '',
+    depth: savedPrefs.depth as AlignDepth,
+    tracks: savedPrefs.tracks,
+    formats: [...savedPrefs.formats] as ExportFormatKey[],
+    outdir: savedPrefs.outdir,
+    spectralSnap: savedPrefs.spectralSnap,
+    qwenRescue: savedPrefs.qwenRescue,
+    autoExport: savedPrefs.autoExport,
+    openWhenDone: savedPrefs.openWhenDone,
+  })
+  const recentProjects = ref<RecentProjectItem[]>(loadRecentProjects())
+  const alignStatus = ref<AlignStatus>('idle')
+  const alignStage = ref('')
+  const alignPercent = ref(0)
+  const alignElapsedSec = ref(0)
+  const alignLogs = ref<Array<{ id: number; level: string; message: string }>>([])
+  const alignError = ref('')
+  const lastExportedFiles = ref<string[]>([])
+  const dragHoverTarget = ref<DropTargetKey | null>(null)
+  let nextLogId = 1
+
+  const availableUpdate = ref<AvailableUpdateInfo | null>(null)
+  const checkingUpdate = ref(false)
+  const downloadingUpdate = ref(false)
+  const downloadPercent = ref(0)
+  const updateStatusText = ref('')
+  let pendingUpdateHandle: Update | null = null
+
+  watch(
+    () => [
+      alignForm.value.depth,
+      alignForm.value.tracks,
+      alignForm.value.formats.join(','),
+      alignForm.value.outdir,
+      alignForm.value.spectralSnap,
+      alignForm.value.qwenRescue,
+      alignForm.value.autoExport,
+      alignForm.value.openWhenDone,
+    ],
+    () => {
+      saveAlignPrefs({
+        depth: alignForm.value.depth,
+        tracks: alignForm.value.tracks,
+        formats: [...alignForm.value.formats],
+        outdir: alignForm.value.outdir,
+        spectralSnap: alignForm.value.spectralSnap,
+        qwenRescue: alignForm.value.qwenRescue,
+        autoExport: alignForm.value.autoExport,
+        openWhenDone: alignForm.value.openWhenDone,
+      })
+    },
+  )
+
+  const statusTone = ref<'info' | 'success' | 'warning' | 'error'>('info')
+  const statusMessage = ref('选择音视频与日文歌词即可开始 AI 自动打轴，或拖入已有工程文件调轴')
+
+  const segments = computed<Segment[]>(() => project.value?.outcome?.segments ?? [])
+
+  const projectName = computed(() => {
+    if (filePath.value) {
+      const parts = filePath.value.replace(/\\/g, '/').split('/')
+      return parts[parts.length - 1] || filePath.value
+    }
+    const media = project.value?.paths.media
+    if (media) {
+      const parts = media.replace(/\\/g, '/').split('/')
+      return parts[parts.length - 1] || '未命名工程'
+    }
+    return '未命名工程'
+  })
+
+  const canUndo = computed(() => {
+    void historyTick.value
+    return history.canUndo
+  })
+  const canRedo = computed(() => {
+    void historyTick.value
+    return history.canRedo
+  })
+  const undoLabel = computed(() => {
+    void historyTick.value
+    return history.undoLabel
+  })
+  const redoLabel = computed(() => {
+    void historyTick.value
+    return history.redoLabel
+  })
+
+  const lowConfidenceCount = computed(() =>
+    segments.value.filter(
+      (s) => typeof s.confidence === 'number' && s.confidence < LOW_CONFIDENCE_THRESHOLD,
+    ).length,
+  )
+
+  const selectedAdjacentGapCount = computed(() => {
+    const ordered = [...selectedIndices.value].sort((a, b) => a - b)
+    let count = 0
+    for (let k = 0; k + 1 < ordered.length; k++) {
+      if (ordered[k + 1] !== ordered[k] + 1) continue
+      const a = segments.value[ordered[k]]
+      const b = segments.value[ordered[k + 1]]
+      if (a && b && b.start - a.end > 1e-3) count++
+    }
+    return count
+  })
+
+  function setStatus(
+    message: string,
+    tone: 'info' | 'success' | 'warning' | 'error' = 'info',
+  ) {
+    statusMessage.value = message
+    statusTone.value = tone
+  }
+
+  function effectiveRomaji(index: number): string {
+    const manual = project.value?.texts.romaji?.[index]?.trim()
+    if (manual) return manual
+    const auto = segments.value[index]?.pron?.romaji
+    return typeof auto === 'string' ? auto : ''
+  }
+
+  function effectiveZh(index: number): string {
+    return project.value?.texts.zh?.[index] ?? ''
+  }
+
+  function effectiveEn(index: number): string {
+    return project.value?.texts.en?.[index] ?? ''
+  }
+
+  function isLowConfidence(index: number): boolean {
+    const c = segments.value[index]?.confidence
+    return typeof c === 'number' && c < LOW_CONFIDENCE_THRESHOLD
+  }
+
+  async function refreshWaveform(mediaPath: string) {
+    waveform.value = null
+    audioSrc.value = ''
+    waveformError.value = ''
+    if (!mediaPath.trim()) {
+      mediaExists.value = false
+      return
+    }
+    waveformLoading.value = true
+    try {
+      const status = await checkMediaStatusCommand(mediaPath)
+      mediaExists.value = status.exists
+      if (!status.exists) {
+        waveformError.value = '未找到关联音视频文件，可点击「重新定位音视频」恢复试听，仍可直接编辑与导出字幕。'
+        return
+      }
+      const data = await prepareWaveformCommand(mediaPath)
+      waveform.value = data
+      audioSrc.value = localFileToAssetUrl(data.wavPath)
+    } catch (err) {
+      waveformError.value = err instanceof Error ? err.message : String(err)
+    } finally {
+      waveformLoading.value = false
+    }
+  }
+
+  async function openProjectFromPath(path: string) {
+    stopAudio()
+    const res = await openProjectCommand(path)
+    filePath.value = res.path
+    project.value = res.project
+    dirty.value = false
+    mediaExists.value = res.mediaExists
+    reuseError.value = res.reuseError
+    history.clear()
+    historyTick.value++
+    lowConfidenceOnly.value = false
+    searchQuery.value = ''
+
+    const segCount = res.project.outcome?.segments.length ?? 0
+    if (segCount > 0) {
+      selectedIndices.value = [0]
+      activeIndex.value = 0
+      selectionAnchor.value = 0
+      playhead.value = res.project.outcome!.segments[0].start
+    } else {
+      selectedIndices.value = []
+      activeIndex.value = null
+      selectionAnchor.value = null
+      playhead.value = 0
+    }
+
+    setStatus(`已载入工程「${projectName.value}」，共 ${segCount} 句歌词`, 'success')
+    recentProjects.value = recordRecentProject(res.path)
+    activeTab.value = 'edit'
+    void refreshWaveform(res.project.paths.media)
+  }
+
+  async function openProjectDialog(): Promise<boolean> {
+    const selected = await pickProjectFile()
+    if (!selected) return false
+    try {
+      await openProjectFromPath(selected)
+      return true
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+      return false
+    }
+  }
+
+  async function saveProject(): Promise<boolean> {
+    if (!project.value) return false
+    if (!filePath.value) {
+      return saveProjectAs()
+    }
+    try {
+      await saveProjectCommand(filePath.value, project.value)
+      dirty.value = false
+      recentProjects.value = recordRecentProject(filePath.value)
+      setStatus(`工程已保存：${projectName.value}`, 'success')
+      return true
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+      return false
+    }
+  }
+
+  async function saveProjectAs(): Promise<boolean> {
+    if (!project.value) return false
+    const stem =
+      project.value.paths.media
+        ?.replace(/\\/g, '/')
+        .split('/')
+        .pop()
+        ?.replace(/\.[^.]+$/, '') || '字幕工程'
+    const defaultTarget = filePath.value || `${stem}.lyric.json`
+    const chosen = await pickSaveProjectPath(defaultTarget)
+    if (!chosen) return false
+    try {
+      await saveProjectCommand(chosen, project.value)
+      filePath.value = chosen
+      dirty.value = false
+      recentProjects.value = recordRecentProject(chosen)
+      setStatus(`工程已另存为：${projectName.value}`, 'success')
+      return true
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+      return false
+    }
+  }
+
+  async function relinkMedia() {
+    if (!project.value) return
+    const chosen = await pickMediaFile()
+    if (!chosen) return
+    try {
+      const status = await checkMediaStatusCommand(chosen)
+      project.value.paths.media = chosen
+      if (project.value.outcome) {
+        project.value.aligned_media = status.identity
+      }
+      reuseError.value = ''
+      dirty.value = true
+      setStatus('已重新关联音视频文件，正在生成试听波形…', 'info')
+      await refreshWaveform(chosen)
+      if (!waveformError.value) {
+        setStatus('音视频关联成功，波形与试听已就绪', 'success')
+      }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  async function importTrack(trackKey: 'romaji' | 'zh' | 'en', path?: string) {
+    if (!project.value) return
+    const labels = { romaji: '手工罗马音', zh: '中文字幕', en: '英文字幕' }
+    const chosen = path || (await pickTrackTextFile(labels[trackKey]))
+    if (!chosen) return
+    try {
+      const lines = await importTrackFileCommand(chosen)
+      const expected = project.value.texts.ja.length
+      if (lines.length !== expected) {
+        setStatus(
+          `${labels[trackKey]}共 ${lines.length} 行，与日文歌词（${expected} 行）数量不一致，请先对齐行数后再导入`,
+          'error',
+        )
+        return
+      }
+      project.value.paths[trackKey] = chosen
+      project.value.texts[trackKey] = lines
+      dirty.value = true
+      setStatus(`已导入${labels[trackKey]}（${lines.length} 行）`, 'success')
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  function updateRowText(index: number, field: 'romaji' | 'zh' | 'en', value: string) {
+    if (!project.value || index < 0 || index >= project.value.texts.ja.length) return
+    const count = project.value.texts.ja.length
+    if (field === 'romaji') {
+      const auto = segments.value[index]?.pron?.romaji ?? ''
+      if (project.value.texts.romaji === null) {
+        if (value.trim() === '' || value === auto) return
+        project.value.texts.romaji = Array.from({ length: count }, () => '')
+      }
+      if (project.value.texts.romaji[index] === value) return
+      project.value.texts.romaji[index] = value
+      dirty.value = true
+      return
+    }
+
+    if (project.value.texts[field] === null) {
+      if (value === '') return
+      project.value.texts[field] = Array.from({ length: count }, () => '')
+    }
+    if (project.value.texts[field]![index] === value) return
+    project.value.texts[field]![index] = value
+    dirty.value = true
+  }
+
+  function selectRow(
+    index: number,
+    options: { toggle?: boolean; range?: boolean; syncPlayhead?: boolean } = {},
+  ) {
+    if (index < 0 || index >= segments.value.length) return
+    const { toggle = false, range = false, syncPlayhead = false } = options
+    if (range && selectionAnchor.value !== null) {
+      const lo = Math.min(selectionAnchor.value, index)
+      const hi = Math.max(selectionAnchor.value, index)
+      const next: number[] = []
+      for (let i = lo; i <= hi; i++) next.push(i)
+      selectedIndices.value = next
+      activeIndex.value = index
+    } else if (toggle) {
+      const set = new Set(selectedIndices.value)
+      if (set.has(index)) {
+        set.delete(index)
+      } else {
+        set.add(index)
+      }
+      const next = Array.from(set).sort((a, b) => a - b)
+      selectedIndices.value = next
+      activeIndex.value = set.has(index) ? index : next[0] ?? null
+      selectionAnchor.value = index
+    } else {
+      selectedIndices.value = [index]
+      activeIndex.value = index
+      selectionAnchor.value = index
+    }
+
+    if (syncPlayhead && segments.value[index]) {
+      playhead.value = segments.value[index].start
+    }
+  }
+
+  function setSelectedRange(indices: number[], primary?: number | null) {
+    const valid = Array.from(
+      new Set(indices.filter((i) => i >= 0 && i < segments.value.length)),
+    ).sort((a, b) => a - b)
+    selectedIndices.value = valid
+    activeIndex.value =
+      primary != null && valid.includes(primary) ? primary : (valid[0] ?? null)
+    if (activeIndex.value !== null) {
+      selectionAnchor.value = activeIndex.value
+    }
+  }
+
+  function selectAllRows() {
+    if (!segments.value.length) return
+    selectedIndices.value = segments.value.map((_, i) => i)
+    if (activeIndex.value === null) {
+      activeIndex.value = 0
+    }
+    selectionAnchor.value = 0
+  }
+
+  function commitTiming(
+    label: string,
+    nextSegments: Segment[],
+    beforeOverride?: Segment[],
+    feedback?: string,
+  ) {
+    if (!project.value?.outcome) return
+    const before = beforeOverride ?? project.value.outcome.segments
+    history.push(label, before)
+    historyTick.value++
+    project.value.outcome.segments = cloneSegments(nextSegments)
+    dirty.value = true
+    setStatus(feedback || `已完成：${label}`, 'success')
+  }
+
+  function nudgeActiveLine(startDelta: number, endDelta: number) {
+    if (activeIndex.value === null || !project.value?.outcome) return
+    const idx = activeIndex.value
+    const segs = project.value.outcome.segments
+    const next = nudgeSegment(segs, idx, { startDelta, endDelta })
+    const actionName =
+      Math.abs(startDelta - endDelta) < 1e-9
+        ? `平移第 ${idx + 1} 行`
+        : startDelta !== 0
+          ? `微调第 ${idx + 1} 行开始时间`
+          : `微调第 ${idx + 1} 行结束时间`
+    commitTiming(actionName, next)
+  }
+
+  function updateLineTimingStrict(index: number, start: number, end: number) {
+    if (!project.value?.outcome) return
+    const next = updateSegmentTiming(project.value.outcome.segments, index, start, end, {
+      preventOverlap: true,
+      strict: true,
+    })
+    commitTiming(`修改第 ${index + 1} 行时间`, next)
+  }
+
+  function snapActiveBoundary(edge: 'start' | 'end') {
+    if (activeIndex.value === null || !project.value?.outcome) return
+    const idx = activeIndex.value
+    const segs = project.value.outcome.segments
+    const cur = segs[idx]
+    if (!cur) return
+    const targetStart = edge === 'start' ? playhead.value : cur.start
+    const targetEnd = edge === 'end' ? playhead.value : cur.end
+    try {
+      const next = updateSegmentTiming(segs, idx, targetStart, targetEnd, {
+        preventOverlap: true,
+        strict: true,
+      })
+      commitTiming(
+        edge === 'start' ? `对齐第 ${idx + 1} 行开始到指针` : `对齐第 ${idx + 1} 行结束到指针`,
+        next,
+      )
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'warning')
+    }
+  }
+
+  function fillSelectedGaps() {
+    if (!project.value?.outcome) return
+    if (selectedIndices.value.length < 2) {
+      setStatus('请先按住 Shift / Ctrl 多选或框选至少两句相邻歌词', 'warning')
+      return
+    }
+    const segs = project.value.outcome.segments
+    const { segments: next, report } = fillTextGaps(segs, {
+      maxGap: null,
+      keepGap: 0,
+      indices: selectedIndices.value,
+    })
+    if (report.filledCount === 0) {
+      setStatus('所选相邻句之间没有需要填补的空隙', 'info')
+      return
+    }
+    const rangeLabel = formatIndexRange(selectedIndices.value)
+    commitTiming(
+      `填充选中空隙（${rangeLabel}）`,
+      next,
+      segs,
+      `已填补 ${report.filledCount} 处句间空隙，共延伸 ${report.totalFilledSeconds.toFixed(2)} 秒`,
+    )
+  }
+
+  function applyBatchGapFill(options: {
+    scope: 'all' | 'selected' | 'fromActive'
+    maxGap: number | null
+    keepGap: number
+  }) {
+    if (!project.value?.outcome) return
+    const segs = project.value.outcome.segments
+    const startIndex = options.scope === 'fromActive' && activeIndex.value !== null ? activeIndex.value : 0
+    const indices = options.scope === 'selected' ? selectedIndices.value : null
+    const { segments: next, report } = fillTextGaps(segs, {
+      maxGap: options.maxGap,
+      keepGap: options.keepGap,
+      startIndex,
+      indices,
+    })
+    if (report.filledCount === 0) {
+      setStatus('当前条件下没有可填补的空隙', 'info')
+      return
+    }
+    commitTiming(
+      '批量填补空隙',
+      next,
+      segs,
+      `已填补 ${report.filledCount} 处空隙（累计 ${report.totalFilledSeconds.toFixed(2)} 秒${report.skippedLongCount ? `，保留长间奏 ${report.skippedLongCount} 处` : ''}）`,
+    )
+  }
+
+  function applyShift(options: {
+    deltaSeconds: number
+    scope: 'all' | 'selected' | 'fromActive'
+  }) {
+    if (!project.value?.outcome) return
+    const segs = project.value.outcome.segments
+    const startIndex = options.scope === 'fromActive' && activeIndex.value !== null ? activeIndex.value : 0
+    const indices = options.scope === 'selected' ? selectedIndices.value : null
+    const next = shiftSegments(segs, options.deltaSeconds, { startIndex, indices })
+    const ms = Math.round(options.deltaSeconds * 1000)
+    const sign = ms >= 0 ? `+${ms}` : `${ms}`
+    commitTiming(`整体偏移 ${sign}ms`, next)
+  }
+
+  function undo() {
+    if (!project.value?.outcome) return
+    const res = history.undo(project.value.outcome.segments)
+    if (!res) return
+    historyTick.value++
+    project.value.outcome.segments = res.segments
+    dirty.value = true
+    setStatus(`已撤销：${res.label}`, 'info')
+  }
+
+  function redo() {
+    if (!project.value?.outcome) return
+    const res = history.redo(project.value.outcome.segments)
+    if (!res) return
+    historyTick.value++
+    project.value.outcome.segments = res.segments
+    dirty.value = true
+    setStatus(`已重做：${res.label}`, 'info')
+  }
+
+  function playActiveLine() {
+    if (!audioSrc.value) {
+      setStatus('当前工程未关联可播放的音视频文件', 'warning')
+      return
+    }
+    const idx = activeIndex.value ?? 0
+    const seg = segments.value[idx]
+    if (!seg) return
+    playRequest.value = {
+      id: (playRequest.value?.id ?? 0) + 1,
+      mode: 'line',
+      startTime: seg.start,
+      stopTime: seg.end,
+    }
+  }
+
+  function playContinuousFromPlayhead() {
+    if (!audioSrc.value) {
+      setStatus('当前工程未关联可播放的音视频文件', 'warning')
+      return
+    }
+    playRequest.value = {
+      id: (playRequest.value?.id ?? 0) + 1,
+      mode: 'continuous',
+      startTime: playhead.value,
+      stopTime: null,
+    }
+  }
+
+  function stopAudio() {
+    stopRequestId.value += 1
+    isPlaying.value = false
+    playMode.value = 'idle'
+  }
+
+  function updateExportSettings(patch: {
+    tracks?: string
+    formats?: ExportFormatKey[]
+    outdir?: string
+  }) {
+    if (!project.value) return
+    if (patch.tracks !== undefined) project.value.tracks = patch.tracks
+    if (patch.formats !== undefined) project.value.formats = [...patch.formats]
+    if (patch.outdir !== undefined) project.value.outdir = patch.outdir
+    dirty.value = true
+  }
+
+  async function checkExportConflicts(): Promise<string[]> {
+    if (!project.value) return []
+    return checkExportConflictsCommand(project.value)
+  }
+
+  async function runExport(): Promise<string[]> {
+    if (!project.value) throw new Error('尚未打开任何工程')
+    const written = await exportProjectCommand(project.value)
+    setStatus(`已导出 ${written.length} 个字幕文件`, 'success')
+    return written
+  }
+
+  async function openOutputFolder(path?: string) {
+    const target =
+      path ||
+      project.value?.outdir ||
+      project.value?.paths.media ||
+      filePath.value
+    if (!target) return
+    await openFolderCommand(target)
+  }
+
+  const alignValidation = computed(() =>
+    validateAlignForm({
+      mediaPath: alignForm.value.mediaPath,
+      lyricsPath: alignForm.value.lyricsPath,
+      lyricsCount: alignForm.value.lyricsCount,
+      lyricsError: alignForm.value.lyricsError,
+      romajiPath: alignForm.value.romajiPath,
+      romajiCount: alignForm.value.romajiCount,
+      romajiError: alignForm.value.romajiError,
+      zhPath: alignForm.value.zhPath,
+      zhCount: alignForm.value.zhCount,
+      zhError: alignForm.value.zhError,
+      enPath: alignForm.value.enPath,
+      enCount: alignForm.value.enCount,
+      enError: alignForm.value.enError,
+      tracks: alignForm.value.tracks,
+      formats: alignForm.value.formats,
+      runtimeReady: Boolean(runtime.value?.ready),
+    }),
+  )
+
+  async function loadRuntime() {
+    try {
+      runtime.value = await detectRuntimeCommand()
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'warning')
+    }
+  }
+
+  async function updateRuntimeOverrides(pythonPath: string, envFilePath?: string) {
+    const next = await saveRuntimeSettingsCommand(pythonPath, envFilePath)
+    runtime.value = next
+    return next
+  }
+
+  function dismissRecentProject(path: string) {
+    recentProjects.value = removeRecentProject(path)
+  }
+
+  async function checkForUpdates(silent = false) {
+    if (checkingUpdate.value || downloadingUpdate.value) return
+    checkingUpdate.value = true
+    if (!silent) {
+      updateStatusText.value = '正在连接 GitHub Releases 检查新版本…'
+    }
+    try {
+      const update = await checkAppUpdate()
+      if (update) {
+        pendingUpdateHandle = update
+        availableUpdate.value = {
+          version: update.version,
+          date: update.date,
+          body: update.body,
+        }
+        updateStatusText.value = `发现新版本 v${update.version}`
+      } else {
+        pendingUpdateHandle = null
+        availableUpdate.value = null
+        if (!silent) {
+          updateStatusText.value = '当前已是最新版本'
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        const raw = err instanceof Error ? err.message : String(err)
+        if (raw.includes('404') || raw.toLowerCase().includes('not found')) {
+          updateStatusText.value = '暂未在 GitHub Releases 检测到已发布的更新包（请先推送版本 Tag 构建首版 OTA）'
+        } else {
+          updateStatusText.value = `检查更新失败：${raw}`
+        }
+      }
+    } finally {
+      checkingUpdate.value = false
+    }
+  }
+
+  async function installAvailableUpdate() {
+    if (!pendingUpdateHandle || downloadingUpdate.value) return
+    downloadingUpdate.value = true
+    downloadPercent.value = 0
+    updateStatusText.value = '正在下载更新安装包…'
+    let downloaded = 0
+    let total = 0
+    try {
+      await pendingUpdateHandle.downloadAndInstall((event) => {
+        if (event.event === 'Started') {
+          total = event.data.contentLength ?? 0
+          downloaded = 0
+          downloadPercent.value = 0
+        } else if (event.event === 'Progress') {
+          downloaded += event.data.chunkLength
+          if (total > 0) {
+            downloadPercent.value = Math.min(100, Math.round((downloaded / total) * 100))
+          }
+        } else if (event.event === 'Finished') {
+          downloadPercent.value = 100
+          updateStatusText.value = '下载并校验完成，正在安装并重启…'
+        }
+      })
+      await relaunchApp()
+    } catch (err) {
+      updateStatusText.value = `下载或安装更新失败：${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      downloadingUpdate.value = false
+    }
+  }
+
+  function setAlignMedia(path: string) {
+    alignForm.value.mediaPath = path
+    alignError.value = ''
+  }
+
+  async function setAlignTrackFile(kind: 'ja' | 'romaji' | 'zh' | 'en', path: string) {
+    const trimmed = path.trim()
+    if (!trimmed) {
+      if (kind === 'ja') {
+        alignForm.value.lyricsPath = ''
+        alignForm.value.lyricsCount = 0
+        alignForm.value.lyricsSample = []
+        alignForm.value.lyricsError = ''
+      } else if (kind === 'romaji') {
+        alignForm.value.romajiPath = ''
+        alignForm.value.romajiCount = null
+        alignForm.value.romajiError = ''
+      } else if (kind === 'zh') {
+        alignForm.value.zhPath = ''
+        alignForm.value.zhCount = null
+        alignForm.value.zhError = ''
+      } else {
+        alignForm.value.enPath = ''
+        alignForm.value.enCount = null
+        alignForm.value.enError = ''
+      }
+      return
+    }
+
+    try {
+      const res = await previewLyricsFileCommand(trimmed)
+      if (kind === 'ja') {
+        alignForm.value.lyricsPath = trimmed
+        alignForm.value.lyricsCount = res.lineCount
+        alignForm.value.lyricsSample = res.preview
+        alignForm.value.lyricsError = res.lineCount === 0 ? '日文歌词文件为空，请检查内容' : ''
+      } else if (kind === 'romaji') {
+        alignForm.value.romajiPath = trimmed
+        alignForm.value.romajiCount = res.lineCount
+        alignForm.value.romajiError = ''
+      } else if (kind === 'zh') {
+        alignForm.value.zhPath = trimmed
+        alignForm.value.zhCount = res.lineCount
+        alignForm.value.zhError = ''
+      } else {
+        alignForm.value.enPath = trimmed
+        alignForm.value.enCount = res.lineCount
+        alignForm.value.enError = ''
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (kind === 'ja') {
+        alignForm.value.lyricsPath = trimmed
+        alignForm.value.lyricsCount = 0
+        alignForm.value.lyricsSample = []
+        alignForm.value.lyricsError = msg
+      } else if (kind === 'romaji') {
+        alignForm.value.romajiPath = trimmed
+        alignForm.value.romajiCount = null
+        alignForm.value.romajiError = msg
+      } else if (kind === 'zh') {
+        alignForm.value.zhPath = trimmed
+        alignForm.value.zhCount = null
+        alignForm.value.zhError = msg
+      } else {
+        alignForm.value.enPath = trimmed
+        alignForm.value.enCount = null
+        alignForm.value.enError = msg
+      }
+    }
+  }
+
+  function appendAlignLog(level: string, message: string) {
+    alignLogs.value.push({ id: nextLogId++, level, message })
+    if (alignLogs.value.length > 600) {
+      alignLogs.value.splice(0, alignLogs.value.length - 600)
+    }
+  }
+
+  async function startAlignment() {
+    if (alignStatus.value !== 'idle') return
+    if (!alignValidation.value.canStart) {
+      alignError.value = alignValidation.value.blockingReason
+      setStatus(alignValidation.value.blockingReason, 'warning')
+      return
+    }
+    stopAudio()
+    alignError.value = ''
+    lastExportedFiles.value = []
+    alignLogs.value = []
+    alignStage.value = '正在启动推理进程'
+    alignPercent.value = 1
+    alignElapsedSec.value = 0
+    alignStatus.value = 'running'
+    setStatus('正在执行 AI 歌词打轴，请稍候…', 'info')
+
+    try {
+      await startAlignCommand({
+        mediaPath: alignForm.value.mediaPath,
+        lyricsPath: alignForm.value.lyricsPath,
+        romajiPath: alignForm.value.romajiPath,
+        zhPath: alignForm.value.zhPath,
+        enPath: alignForm.value.enPath,
+        depth: alignForm.value.depth,
+        tracks: alignForm.value.tracks,
+        formats: [...alignForm.value.formats],
+        outdir: alignForm.value.outdir,
+        spectralSnap: alignForm.value.spectralSnap,
+        qwenRescue: alignForm.value.qwenRescue,
+        autoExport: alignForm.value.autoExport,
+        openWhenDone: alignForm.value.openWhenDone,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      alignStatus.value = 'idle'
+      alignError.value = msg
+      setStatus(msg, 'error')
+    }
+  }
+
+  async function requestStopAlignment() {
+    if (alignStatus.value === 'idle') return
+    const force = alignStatus.value === 'stopping'
+    try {
+      const res = await stopAlignCommand(force)
+      if (res.state === 'graceful') {
+        alignStatus.value = 'stopping'
+        appendAlignLog('WARNING', res.message)
+        setStatus(res.message, 'warning')
+      } else if (res.state === 'forced') {
+        appendAlignLog('ERROR', res.message)
+        setStatus(res.message, 'warning')
+      }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  function handleAlignFinished(payload: AlignFinishedEvent) {
+    alignStatus.value = 'idle'
+    alignElapsedSec.value = payload.elapsedSec
+
+    if (payload.status === 'cancelled') {
+      alignStage.value = '已停止'
+      setStatus(payload.message, 'warning')
+      appendAlignLog('WARNING', payload.message)
+      return
+    }
+
+    if (payload.status === 'error' || !payload.project) {
+      const msg = payload.error || payload.message || '打轴失败'
+      alignError.value = msg
+      alignStage.value = '执行失败'
+      setStatus(msg, 'error')
+      appendAlignLog('ERROR', msg)
+      return
+    }
+
+    alignPercent.value = 100
+    alignStage.value = '打轴完成'
+    lastExportedFiles.value = payload.exportedFiles ?? []
+
+    // Load resulting project into the editing workbench without discarding on export failure
+    filePath.value = ''
+    project.value = payload.project
+    dirty.value = true
+    mediaExists.value = true
+    reuseError.value = ''
+    history.clear()
+    historyTick.value++
+    lowConfidenceOnly.value = false
+    searchQuery.value = ''
+
+    const segCount = payload.project.outcome?.segments.length ?? 0
+    if (segCount > 0) {
+      selectedIndices.value = [0]
+      activeIndex.value = 0
+      selectionAnchor.value = 0
+      playhead.value = payload.project.outcome!.segments[0].start
+    } else {
+      selectedIndices.value = []
+      activeIndex.value = null
+      selectionAnchor.value = null
+      playhead.value = 0
+    }
+
+    if (payload.exportError) {
+      alignError.value = `打轴已成功，但自动导出失败：${payload.exportError}`
+      setStatus(payload.message, 'warning')
+      appendAlignLog('WARNING', payload.message)
+    } else {
+      setStatus(payload.message, 'success')
+      appendAlignLog('INFO', payload.message)
+    }
+
+    activeTab.value = 'edit'
+    void refreshWaveform(payload.project.paths.media)
+  }
+
+  return {
+    filePath,
+    project,
+    dirty,
+    mediaExists,
+    reuseError,
+    selectedIndices,
+    activeIndex,
+    lowConfidenceOnly,
+    searchQuery,
+    waveform,
+    waveformLoading,
+    waveformError,
+    audioSrc,
+    playhead,
+    isPlaying,
+    playMode,
+    playRequest,
+    stopRequestId,
+    activeTab,
+    runtime,
+    alignForm,
+    alignStatus,
+    alignStage,
+    alignPercent,
+    alignElapsedSec,
+    alignLogs,
+    alignError,
+    lastExportedFiles,
+    dragHoverTarget,
+    recentProjects,
+    availableUpdate,
+    checkingUpdate,
+    downloadingUpdate,
+    downloadPercent,
+    updateStatusText,
+    alignValidation,
+    statusTone,
+    statusMessage,
+    segments,
+    projectName,
+    canUndo,
+    canRedo,
+    undoLabel,
+    redoLabel,
+    lowConfidenceCount,
+    selectedAdjacentGapCount,
+    setStatus,
+    effectiveRomaji,
+    effectiveZh,
+    effectiveEn,
+    isLowConfidence,
+    refreshWaveform,
+    openProjectFromPath,
+    openProjectDialog,
+    saveProject,
+    saveProjectAs,
+    relinkMedia,
+    importTrack,
+    updateRowText,
+    selectRow,
+    setSelectedRange,
+    selectAllRows,
+    commitTiming,
+    nudgeActiveLine,
+    updateLineTimingStrict,
+    snapActiveBoundary,
+    fillSelectedGaps,
+    applyBatchGapFill,
+    applyShift,
+    undo,
+    redo,
+    playActiveLine,
+    playContinuousFromPlayhead,
+    stopAudio,
+    updateExportSettings,
+    checkExportConflicts,
+    runExport,
+    openOutputFolder,
+    loadRuntime,
+    updateRuntimeOverrides,
+    dismissRecentProject,
+    checkForUpdates,
+    installAvailableUpdate,
+    setAlignMedia,
+    setAlignTrackFile,
+    appendAlignLog,
+    startAlignment,
+    requestStopAlignment,
+    handleAlignFinished,
+  }
+})

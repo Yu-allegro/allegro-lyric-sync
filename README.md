@@ -62,7 +62,17 @@ python -m allegro_lyric_sync.cli doctor
 
 ## 使用
 
-**桌面工作台**：
+**新版桌面工作台（Tauri 2 + Vue 3，支持免推理毫秒级调轴、内置源码打包与 OTA 自动更新）**：
+
+```bash
+cd desktop
+pnpm install
+pnpm tauri dev
+# 打包带签名的 Windows 安装包（需 Rust / Node / pnpm）
+pnpm tauri build --bundles nsis
+```
+
+**经典 Tkinter 桌面工作台**：
 
 ```bash
 python -m allegro_lyric_sync.gui

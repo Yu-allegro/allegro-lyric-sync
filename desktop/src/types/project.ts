@@ -1,0 +1,188 @@
+export type TrackKey = 'ja' | 'romaji' | 'zh' | 'en'
+export type ExportFormatKey = 'srt' | 'ass' | 'kass' | 'lrc' | 'json'
+
+export interface WordSpan {
+  word?: string
+  text?: string
+  start: number
+  end: number
+  confidence?: number
+  [key: string]: unknown
+}
+
+export interface Segment {
+  text: string
+  start: number
+  end: number
+  confidence?: number | null
+  words?: WordSpan[]
+  pron?: {
+    romaji?: string
+    [key: string]: string | undefined
+  } | null
+  pron_segs?: {
+    romaji?: WordSpan[]
+    [key: string]: WordSpan[] | undefined
+  } | null
+  [key: string]: unknown
+}
+
+export interface SyncOutcome {
+  segments: Segment[]
+  depth: string
+  engine: string
+  alignment_text: string
+  quality_score?: number | null
+  key?: Record<string, unknown> | null
+  tempo?: Record<string, unknown> | null
+  vad_regions?: Array<[number, number]> | null
+  routing?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+export interface ProjectPaths {
+  media: string
+  lyrics: string
+  romaji: string
+  zh: string
+  en: string
+}
+
+export interface ProjectTexts {
+  ja: string[]
+  romaji: string[] | null
+  zh: string[] | null
+  en: string[] | null
+}
+
+export interface LyricProject {
+  paths: ProjectPaths
+  texts: ProjectTexts
+  tracks: string
+  formats: ExportFormatKey[]
+  depth: string
+  outdir: string
+  open_when_done: boolean
+  outcome: SyncOutcome | null
+  aligned_media: Record<string, unknown>
+  aligned_lyrics: string
+}
+
+export interface OpenProjectResult {
+  path: string
+  project: LyricProject
+  mediaExists: boolean
+  reuseError: string
+}
+
+export interface MediaStatusResult {
+  exists: boolean
+  identity: Record<string, unknown>
+}
+
+export interface WaveformPayload {
+  wavPath: string
+  duration: number
+  binSec: number
+  peaks: number[]
+}
+
+export interface GapFillReport {
+  filledCount: number
+  skippedLongCount: number
+  skippedOverlapCount: number
+  totalFilledSeconds: number
+  maxFilledGap: number
+  affectedIndices: number[]
+}
+
+export const TRACK_OPTIONS: Array<{ key: TrackKey; char: string; label: string }> = [
+  { key: 'ja', char: '日', label: '日文原文' },
+  { key: 'romaji', char: '罗', label: '罗马音' },
+  { key: 'zh', char: '中', label: '中文字幕' },
+  { key: 'en', char: '英', label: '英文字幕' },
+]
+
+export const FORMAT_OPTIONS: Array<{ key: ExportFormatKey; label: string; ext: string; hint: string }> = [
+  { key: 'srt', label: 'SRT 字幕', ext: '.srt', hint: '剪映 / PR / 通用播放器' },
+  { key: 'ass', label: 'ASS 字幕', ext: '.ass', hint: '带样式的多轨合块字幕' },
+  { key: 'kass', label: '卡拉 OK 走字', ext: '.karaoke.ass', hint: '含逐字扫色标签（\\kf）' },
+  { key: 'lrc', label: 'LRC 歌词', ext: '.lrc', hint: '音乐播放器逐行歌词' },
+  { key: 'json', label: 'JSON 数据', ext: '.json', hint: '含逐字毫秒时间与元信息' },
+]
+
+export type AlignDepth = 'heavy' | 'auto' | 'fast'
+export type AlignStatus = 'idle' | 'running' | 'stopping'
+export type WorkbenchTab = 'align' | 'edit'
+
+export interface RuntimeInfo {
+  pythonPath: string
+  repoRoot: string
+  envFileExists: boolean
+  envFilePath: string
+  envOverride: string
+  bundledSource: boolean
+  ffmpegPath: string
+  ready: boolean
+  notes: string[]
+  pythonOverride: string
+}
+
+export interface AvailableUpdateInfo {
+  version: string
+  date?: string
+  body?: string
+}
+
+export interface DoctorResult {
+  exitCode: number
+  output: string
+}
+
+export interface LyricsPreviewResult {
+  lineCount: number
+  preview: string[]
+}
+
+export interface StartAlignRequest {
+  mediaPath: string
+  lyricsPath: string
+  romajiPath: string
+  zhPath: string
+  enPath: string
+  depth: AlignDepth
+  tracks: string
+  formats: ExportFormatKey[]
+  outdir: string
+  spectralSnap: boolean
+  qwenRescue: boolean
+  autoExport: boolean
+  openWhenDone: boolean
+}
+
+export interface AlignProgressEvent {
+  stage: string
+  percent: number
+  elapsedSec: number
+}
+
+export interface AlignLogEvent {
+  level: string
+  message: string
+}
+
+export interface AlignFinishedEvent {
+  status: 'ok' | 'cancelled' | 'error'
+  message: string
+  error?: string
+  project?: LyricProject
+  exportedFiles: string[]
+  exportError?: string
+  elapsedSec: number
+}
+
+export interface StopAlignResult {
+  state: 'idle' | 'graceful' | 'forced'
+  message: string
+}
+

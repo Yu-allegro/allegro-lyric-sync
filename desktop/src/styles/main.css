@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #fbf8fc;
+  --bg-tint: #f5effa;
+  --surface: #ffffff;
+  --surface-alt: #f5f1f7;
+  --surface-mint: #edf8f4;
+  --surface-warm: #fff8e9;
+  --border: #e5dce9;
+  --border-strong: #beb2c5;
+
+  --fg: #2b2132;
+  --fg-secondary: #655b6f;
+  --fg-muted: #716877;
+  --fg-on-accent: #ffffff;
+
+  --accent: #7653c6;
+  --accent-hover: #6845ba;
+  --accent-active: #5938a4;
+  --accent-soft: #eee8fa;
+  --accent-soft-hover: #e5dcf7;
+
+  --pink: #d95f8d;
+  --pink-soft: #fbeaf1;
+  --mint: #49a88d;
+  --mint-soft: #e8f7f1;
+
+  --success: #267a63;
+  --success-soft: #edf8f4;
+  --warning: #835a00;
+  --warning-soft: #fff6de;
+  --danger: #b33a57;
+  --danger-soft: #fceef2;
+
+  --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft-hover);
+    color: var(--fg);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 主题化滚动条，保持浅紫灰工作台一致性 */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid var(--bg);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-secondary);
+}
+
+/* 原生模态框规范 */
+dialog.app-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background-color: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 20px 50px rgba(43, 33, 50, 0.16), 0 4px 12px rgba(43, 33, 50, 0.06);
+  max-width: min(540px, calc(100vw - 32px));
+  width: 100%;
+}
+
+dialog.app-dialog[open] {
+  display: block;
+}
+
+dialog.app-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.app-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(43, 33, 50, 0.28);
+  backdrop-filter: blur(2px);
+}

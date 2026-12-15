@@ -1,0 +1,205 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
+import { useProjectStore } from '../stores/project'
+import { attachDialogLightDismiss } from '../utils/dialogFallback'
+import { formatMsTs } from '../utils/timing'
+
+const props = defineProps<{
+  open: boolean
+}>()
+
+const emit = defineEmits<{
+  close: []
+}>()
+
+const store = useProjectStore()
+const dialogRef = ref<HTMLDialogElement | null>(null)
+let cleanupLightDismiss: (() => void) | null = null
+
+const scope = ref<'all' | 'fromActive' | 'selected'>('all')
+const deltaMs = ref(0)
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    const dlg = dialogRef.value
+    if (!dlg) return
+    if (isOpen && !dlg.open) {
+      scope.value = store.selectedIndices.length > 1 ? 'selected' : 'all'
+      dlg.showModal()
+    } else if (!isOpen && dlg.open) {
+      dlg.close('')
+    }
+  },
+)
+
+onMounted(() => {
+  if (dialogRef.value) {
+    cleanupLightDismiss = attachDialogLightDismiss(dialogRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  cleanupLightDismiss?.()
+})
+
+function onDialogClose() {
+  if (dialogRef.value) {
+    dialogRef.value.returnValue = ''
+  }
+  emit('close')
+}
+
+function closeDialog() {
+  dialogRef.value?.close('')
+}
+
+const targetRangeSummary = computed(() => {
+  const segs = store.segments
+  if (!segs.length) return ''
+  let first = 0
+  let last = segs.length - 1
+  if (scope.value === 'fromActive' && store.activeIndex !== null) {
+    first = store.activeIndex
+  } else if (scope.value === 'selected' && store.selectedIndices.length > 0) {
+    const sorted = [...store.selectedIndices].sort((a, b) => a - b)
+    first = sorted[0]
+    last = sorted[sorted.length - 1]
+  }
+  const deltaSec = (Number(deltaMs.value) || 0) / 1000
+  const nextStart = Math.max(0, segs[first].start + deltaSec)
+  const nextEnd = Math.max(0, segs[last].end + deltaSec)
+  return `第 ${first + 1} 句开始 ${formatMsTs(segs[first].start)} → ${formatMsTs(nextStart)}；末句结束 ${formatMsTs(segs[last].end)} → ${formatMsTs(nextEnd)}`
+})
+
+function confirmApply() {
+  const sec = (Number(deltaMs.value) || 0) / 1000
+  if (Math.abs(sec) < 1e-6) {
+    closeDialog()
+    return
+  }
+  store.applyShift({ deltaSeconds: sec, scope: scope.value })
+  closeDialog()
+}
+</script>
+
+<template>
+  <dialog
+    ref="dialogRef"
+    class="app-dialog"
+    closedby="any"
+    aria-labelledby="shift-title"
+    @close="onDialogClose"
+  >
+    <div class="p-5 flex flex-col gap-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="shift-title" class="text-[16px] font-bold text-[var(--fg)]">
+            整体时间偏移
+          </h1>
+          <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
+            负数表示提前出现，正数表示延后出现；不会早于 00:00.000。
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="关闭弹窗"
+          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          @click="closeDialog"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <fieldset class="space-y-1.5">
+        <legend class="text-[12.5px] font-semibold text-[var(--fg)]">作用范围</legend>
+        <div class="grid grid-cols-3 gap-2 text-[12.5px]">
+          <label class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]">
+            <input v-model="scope" type="radio" value="all" class="accent-[var(--accent)]" />
+            <span>全部行</span>
+          </label>
+          <label
+            class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+            :class="{ 'opacity-45 pointer-events-none': store.activeIndex === null }"
+          >
+            <input
+              v-model="scope"
+              type="radio"
+              value="fromActive"
+              :disabled="store.activeIndex === null"
+              class="accent-[var(--accent)]"
+            />
+            <span>当前行起</span>
+          </label>
+          <label
+            class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 cursor-pointer has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+            :class="{ 'opacity-45 pointer-events-none': store.selectedIndices.length === 0 }"
+          >
+            <input
+              v-model="scope"
+              type="radio"
+              value="selected"
+              :disabled="store.selectedIndices.length === 0"
+              class="accent-[var(--accent)]"
+            />
+            <span>已选中 ({{ store.selectedIndices.length }})</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="space-y-2">
+        <label class="flex items-center justify-between gap-3 text-[13px]">
+          <span class="font-medium text-[var(--fg)]">偏移毫秒数</span>
+          <span class="inline-flex items-center gap-1.5">
+            <input
+              v-model.number="deltaMs"
+              type="number"
+              step="50"
+              autofocus
+              class="w-28 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-right tabular-nums"
+            />
+            毫秒
+          </span>
+        </label>
+
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in [-500, -200, -100, -50, 50, 100, 200, 500]"
+            :key="preset"
+            type="button"
+            class="rounded-md border border-[var(--border-strong)] bg-[var(--surface-alt)] px-2 py-0.5 text-[12px] hover:bg-[var(--accent-soft)] tabular-nums cursor-pointer"
+            @click="deltaMs += preset"
+          >
+            {{ preset > 0 ? `+${preset}` : preset }}ms
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-if="targetRangeSummary"
+        class="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3.5 py-2.5 text-[12px] text-[var(--fg-secondary)] tabular-nums"
+      >
+        {{ targetRangeSummary }}
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="button"
+          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+          @click="closeDialog"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          :disabled="deltaMs === 0"
+          class="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer"
+          @click="confirmApply"
+        >
+          应用偏移
+        </button>
+      </div>
+    </div>
+  </dialog>
+</template>

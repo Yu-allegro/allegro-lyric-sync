@@ -1,0 +1,182 @@
+mod audio_preview;
+mod project_io;
+mod python_runner;
+
+use std::path::Path;
+use std::process::Command;
+use tauri::{AppHandle, Manager};
+
+use audio_preview::WaveformPayload;
+use project_io::{LyricProject, MediaStatusResult, OpenProjectResult};
+use python_runner::{
+    AlignRunnerState, DoctorResult, LyricsPreviewResult, RuntimeInfo, StartAlignRequest,
+    StopAlignResult,
+};
+
+#[tauri::command]
+fn open_project(path: String) -> Result<OpenProjectResult, String> {
+    let p = Path::new(&path);
+    let project = project_io::load_project(p)?;
+    let media_path = project.paths.media.trim();
+    let media_exists = !media_path.is_empty() && project_io::resolve_clean_path(media_path).is_file();
+    let reuse_error = project_io::reuse_error(&project);
+    Ok(OpenProjectResult {
+        path,
+        project,
+        media_exists,
+        reuse_error,
+    })
+}
+
+#[tauri::command]
+fn save_project(path: String, project: LyricProject) -> Result<(), String> {
+    project_io::save_project(&project, Path::new(&path))
+}
+
+#[tauri::command]
+fn check_export_conflicts(project: LyricProject) -> Result<Vec<String>, String> {
+    project_io::check_export_conflicts(&project)
+}
+
+#[tauri::command]
+fn export_project(project: LyricProject) -> Result<Vec<String>, String> {
+    project_io::export_project(&project)
+}
+
+#[tauri::command]
+fn import_track_file(path: String) -> Result<Vec<String>, String> {
+    project_io::read_track_lines(Path::new(&path))
+}
+
+#[tauri::command]
+fn check_media_status(path: String) -> MediaStatusResult {
+    let resolved = project_io::resolve_clean_path(&path);
+    let exists = !path.trim().is_empty() && resolved.is_file();
+    let identity = project_io::media_identity(&path);
+    MediaStatusResult { exists, identity }
+}
+
+#[tauri::command]
+async fn prepare_waveform(app: AppHandle, media_path: String) -> Result<WaveformPayload, String> {
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("无法获取缓存目录: {e}"))?;
+    let payload =
+        tokio_free_spawn(move || audio_preview::prepare_preview_audio(&media_path, &cache_dir))
+            .await?;
+    app.asset_protocol_scope()
+        .allow_file(Path::new(&payload.wav_path))
+        .map_err(|e| format!("授权音频预览路径失败: {e}"))?;
+    Ok(payload)
+}
+
+#[tauri::command]
+fn detect_runtime(app: AppHandle) -> RuntimeInfo {
+    python_runner::detect_runtime(&app)
+}
+
+#[tauri::command]
+fn save_runtime_settings(
+    app: AppHandle,
+    python_path: String,
+    env_file_path: Option<String>,
+) -> Result<RuntimeInfo, String> {
+    python_runner::save_runtime_settings_impl(&app, python_path, env_file_path)
+}
+
+#[tauri::command]
+async fn run_doctor(app: AppHandle) -> Result<DoctorResult, String> {
+    tokio_free_spawn(move || python_runner::run_doctor_sync(&app)).await
+}
+
+#[tauri::command]
+fn preview_lyrics_file(path: String) -> Result<LyricsPreviewResult, String> {
+    python_runner::preview_lyrics_file(&path)
+}
+
+#[tauri::command]
+fn start_align(
+    app: AppHandle,
+    runner: tauri::State<'_, AlignRunnerState>,
+    request: StartAlignRequest,
+) -> Result<(), String> {
+    python_runner::start_align_impl(&app, &runner, request)
+}
+
+#[tauri::command]
+fn stop_align(
+    runner: tauri::State<'_, AlignRunnerState>,
+    force: bool,
+) -> Result<StopAlignResult, String> {
+    python_runner::stop_align_impl(&runner, force)
+}
+
+async fn tokio_free_spawn<F, T>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("后台任务执行失败: {e}"))?
+}
+
+pub fn open_folder_path(path: &str) -> Result<(), String> {
+    let target = Path::new(path);
+    let folder = if target.is_file() {
+        target.parent().unwrap_or(target)
+    } else {
+        target
+    };
+    #[cfg(windows)]
+    {
+        Command::new("explorer")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = folder;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    open_folder_path(&path)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(AlignRunnerState::default())
+        .invoke_handler(tauri::generate_handler![
+            open_project,
+            save_project,
+            check_export_conflicts,
+            export_project,
+            import_track_file,
+            check_media_status,
+            prepare_waveform,
+            open_folder,
+            detect_runtime,
+            save_runtime_settings,
+            run_doctor,
+            preview_lyrics_file,
+            start_align,
+            stop_align,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            app_handle.state::<AlignRunnerState>().kill_active_if_any();
+        }
+    });
+}

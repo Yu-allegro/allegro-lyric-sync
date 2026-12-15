@@ -1,0 +1,693 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileAudio,
+  FileText,
+  FolderOpen,
+  Play,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  X,
+} from 'lucide-vue-next'
+import {
+  pickExportDirectory,
+  pickMediaFile,
+  pickTrackTextFile,
+} from '../api/bridge'
+import { useProjectStore } from '../stores/project'
+import {
+  FORMAT_OPTIONS,
+  TRACK_OPTIONS,
+  type AlignDepth,
+  type ExportFormatKey,
+  type TrackKey,
+} from '../types/project'
+import { formatElapsedSeconds } from '../utils/alignValidation'
+
+const emit = defineEmits<{
+  openDoctor: []
+  openProject: []
+  openRecentProject: [path: string]
+}>()
+
+const store = useProjectStore()
+
+const logsExpanded = ref(false)
+const logScrollRef = ref<HTMLDivElement | null>(null)
+
+const depthOptions: Array<{ value: AlignDepth; title: string; desc: string }> = [
+  { value: 'heavy', title: '完整深度（推荐）', desc: '分离人声 + OWSM 锚点 + 两遍音节细化' },
+  { value: 'auto', title: '自动路由', desc: '先快速初判，低置信自动升级完整栈' },
+  { value: 'fast', title: '快速预览', desc: '不分离人声，适合快速试看节奏' },
+]
+
+const trackOrder = ref<TrackKey[]>(['ja', 'romaji', 'zh', 'en'])
+const enabledTracks = computed(() => {
+  const map: Record<string, TrackKey> = { 日: 'ja', 罗: 'romaji', 中: 'zh', 英: 'en' }
+  const out = new Set<TrackKey>()
+  for (const ch of store.alignForm.tracks) {
+    if (map[ch]) out.add(map[ch])
+  }
+  return out
+})
+
+function toggleTrack(key: TrackKey) {
+  const charMap: Record<TrackKey, string> = { ja: '日', romaji: '罗', zh: '中', en: '英' }
+  const next = new Set(enabledTracks.value)
+  if (next.has(key)) {
+    if (next.size <= 1) return
+    next.delete(key)
+  } else {
+    next.add(key)
+  }
+  store.alignForm.tracks = trackOrder.value
+    .filter((k) => next.has(k))
+    .map((k) => charMap[k])
+    .join('')
+}
+
+function toggleFormat(fmt: ExportFormatKey) {
+  const list = store.alignForm.formats
+  const idx = list.indexOf(fmt)
+  if (idx >= 0) {
+    if (list.length <= 1) return
+    list.splice(idx, 1)
+  } else {
+    list.push(fmt)
+  }
+}
+
+async function browseMedia() {
+  const path = await pickMediaFile()
+  if (path) store.setAlignMedia(path)
+}
+
+async function browseTrack(kind: 'ja' | 'romaji' | 'zh' | 'en', label: string) {
+  const path = await pickTrackTextFile(label)
+  if (path) await store.setAlignTrackFile(kind, path)
+}
+
+async function browseOutdir() {
+  const dir = await pickExportDirectory(store.alignForm.outdir || undefined)
+  if (dir) store.alignForm.outdir = dir
+}
+
+const isRunning = computed(() => store.alignStatus !== 'idle')
+const defaultOutdirHint = computed(() => {
+  const media = store.alignForm.mediaPath.trim()
+  if (!media) return '默认与音视频放在同一文件夹'
+  return `默认：${media.replace(/[\\/][^\\/]+$/, '')}`
+})
+
+watch(
+  () => store.alignError,
+  (err) => {
+    if (err) logsExpanded.value = true
+  },
+)
+
+watch(
+  () => store.alignLogs.length,
+  async () => {
+    if (!logsExpanded.value) return
+    await nextTick()
+    if (logScrollRef.value) {
+      logScrollRef.value.scrollTop = logScrollRef.value.scrollHeight
+    }
+  },
+)
+</script>
+
+<template>
+  <main class="flex-1 min-h-0 overflow-auto p-4">
+    <div class="mx-auto max-w-[1160px] flex flex-col gap-3.5">
+      <!-- 运行环境状态条 -->
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5"
+        :class="
+          store.runtime?.ready
+            ? 'border-[#bfe6d7] bg-[var(--surface-mint)]'
+            : 'border-[#ebd7a4] bg-[var(--warning-soft)]'
+        "
+      >
+        <div class="flex items-center gap-2.5 min-w-0">
+          <ShieldCheck
+            v-if="store.runtime?.ready"
+            class="h-4.5 w-4.5 text-[var(--success)] shrink-0"
+          />
+          <ShieldAlert
+            v-else
+            class="h-4.5 w-4.5 text-[var(--warning)] shrink-0"
+          />
+          <div class="min-w-0 text-[13px]">
+            <span
+              class="font-semibold"
+              :class="store.runtime?.ready ? 'text-[var(--success)]' : 'text-[var(--warning)]'"
+            >
+              {{ store.runtime?.ready ? 'AI 推理环境已就绪' : '需要检查 Python 推理环境' }}
+            </span>
+            <span class="ml-2 text-[var(--fg-secondary)] truncate">
+              {{
+                store.runtime?.pythonPath
+                  ? `当前解释器：${store.runtime.pythonPath}`
+                  : '未检测到可用 Python 推理环境'
+              }}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+          @click="emit('openDoctor')"
+        >
+          环境体检与路径设置…
+        </button>
+      </div>
+
+      <!-- 主双栏表单 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <!-- 左栏：素材与歌词 -->
+        <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3.5">
+          <div>
+            <h1 class="text-[15px] font-bold text-[var(--fg)]">素材与歌词</h1>
+            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-0.5">
+              支持直接把视频、音频或歌词文件拖入窗口。译文轨道需与日文歌词逐行对应。
+            </p>
+          </div>
+
+          <!-- 音视频 -->
+          <div
+            data-drop-target="media"
+            class="space-y-1 rounded-lg border p-2 -mx-2 transition-colors"
+            :class="
+              store.dragHoverTarget === 'media'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                : 'border-transparent'
+            "
+          >
+            <div class="flex items-center justify-between gap-2">
+              <label class="block text-[12.5px] font-semibold text-[var(--fg)]">
+                音视频文件 <span class="text-[var(--pink)]">*</span>
+              </label>
+              <span
+                v-if="store.dragHoverTarget === 'media'"
+                class="text-[11.5px] font-semibold text-[var(--accent-active)]"
+              >
+                松开填入音视频
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="relative flex-1 min-w-0">
+                <FileAudio class="h-4 w-4 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  v-model="store.alignForm.mediaPath"
+                  type="text"
+                  :disabled="isRunning"
+                  placeholder="选择或拖入 .mp4 / .mkv / .wav / .m4a…"
+                  aria-label="音视频文件路径"
+                  class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-2.5 py-1.5 text-[13px] disabled:bg-[var(--surface-alt)]"
+                />
+              </div>
+              <button
+                type="button"
+                :disabled="isRunning"
+                class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                @click="browseMedia"
+              >
+                <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
+                浏览…
+              </button>
+            </div>
+          </div>
+
+          <!-- 日文主歌词 -->
+          <div
+            data-drop-target="ja"
+            class="space-y-1 rounded-lg border p-2 -mx-2 transition-colors"
+            :class="
+              store.dragHoverTarget === 'ja'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                : 'border-transparent'
+            "
+          >
+            <div class="flex items-center justify-between gap-2">
+              <label class="block text-[12.5px] font-semibold text-[var(--fg)]">
+                日文歌词文件（主对齐轨道） <span class="text-[var(--pink)]">*</span>
+              </label>
+              <span
+                v-if="store.dragHoverTarget === 'ja'"
+                class="text-[11.5px] font-semibold text-[var(--accent-active)]"
+              >
+                松开设为日文歌词
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="relative flex-1 min-w-0">
+                <FileText class="h-4 w-4 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  :value="store.alignForm.lyricsPath"
+                  type="text"
+                  readonly
+                  placeholder="选择日文歌词 .txt（一行一句，与演唱顺序一致）"
+                  aria-label="日文歌词文件路径"
+                  class="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-alt)] pl-8 pr-2.5 py-1.5 text-[13px]"
+                />
+              </div>
+              <button
+                type="button"
+                :disabled="isRunning"
+                class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                @click="browseTrack('ja', '日文歌词')"
+              >
+                选择…
+              </button>
+            </div>
+            <p v-if="store.alignForm.lyricsError" class="text-[12px] text-[var(--danger)] font-medium">
+              {{ store.alignForm.lyricsError }}
+            </p>
+            <div
+              v-else-if="store.alignForm.lyricsCount > 0"
+              class="flex flex-wrap items-center gap-2 text-[12px] text-[var(--success)]"
+            >
+              <span class="inline-flex items-center gap-1 font-medium tabular-nums">
+                <CheckCircle2 class="h-3.5 w-3.5" />
+                已读取 {{ store.alignForm.lyricsCount }} 行
+              </span>
+              <span v-if="store.alignForm.lyricsSample.length" class="text-[var(--fg-muted)] truncate">
+                首句：{{ store.alignForm.lyricsSample[0] }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 可选人工轨道 -->
+          <div class="pt-2 border-t border-[var(--border)] space-y-2.5">
+            <div class="text-[12.5px] font-semibold text-[var(--fg)]">
+              可选人工译文与读音轨道（逐行覆盖输出）
+            </div>
+
+            <div
+              v-for="item in [
+                {
+                  key: 'romaji' as const,
+                  label: '手工罗马音',
+                  path: store.alignForm.romajiPath,
+                  count: store.alignForm.romajiCount,
+                  err: store.alignValidation.trackErrors.romaji,
+                },
+                {
+                  key: 'zh' as const,
+                  label: '中文字幕',
+                  path: store.alignForm.zhPath,
+                  count: store.alignForm.zhCount,
+                  err: store.alignValidation.trackErrors.zh,
+                },
+                {
+                  key: 'en' as const,
+                  label: '英文字幕',
+                  path: store.alignForm.enPath,
+                  count: store.alignForm.enCount,
+                  err: store.alignValidation.trackErrors.en,
+                },
+              ]"
+              :key="item.key"
+              :data-drop-target="item.key"
+              class="space-y-1 rounded-lg border px-2 py-1.5 -mx-2 transition-colors"
+              :class="
+                store.dragHoverTarget === item.key
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  : 'border-transparent'
+              "
+            >
+              <div class="flex items-center gap-2">
+                <span class="w-20 text-[12.5px] font-medium text-[var(--fg-secondary)] shrink-0">
+                  {{ item.label }}
+                </span>
+                <input
+                  :value="item.path"
+                  type="text"
+                  readonly
+                  placeholder="未选（可留空）"
+                  :aria-label="`${item.label}文件路径`"
+                  class="flex-1 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 py-1 text-[12.5px]"
+                />
+                <button
+                  type="button"
+                  :disabled="isRunning"
+                  class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                  @click="browseTrack(item.key, item.label)"
+                >
+                  选择…
+                </button>
+                <button
+                  v-if="item.path"
+                  type="button"
+                  :disabled="isRunning"
+                  :aria-label="`清除${item.label}`"
+                  class="rounded-lg border border-[var(--border)] p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-45 cursor-pointer"
+                  @click="store.setAlignTrackFile(item.key, '')"
+                >
+                  <X class="h-3.5 w-3.5" />
+                </button>
+                <span
+                  v-if="store.dragHoverTarget === item.key"
+                  class="text-[11.5px] font-semibold text-[var(--accent-active)] shrink-0"
+                >
+                  松开填入
+                </span>
+              </div>
+              <p v-if="item.err" class="pl-22 text-[12px] text-[var(--danger)] font-medium">
+                {{ item.err }}
+              </p>
+              <p
+                v-else-if="item.path && item.count !== null"
+                class="pl-22 text-[11.5px] text-[var(--success)] tabular-nums"
+              >
+                已核对 {{ item.count }} 行，与日文歌词一致
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 右栏：对齐路线与输出 -->
+        <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3.5">
+          <div>
+            <h2 class="text-[15px] font-bold text-[var(--fg)]">对齐路线与导出设置</h2>
+            <p class="text-[12.5px] text-[var(--fg-secondary)] mt-0.5">
+              每次推理在独立子进程执行，结束自动回收全部显存与内存。
+            </p>
+          </div>
+
+          <!-- 对齐深度 -->
+          <div class="space-y-1.5">
+            <div class="text-[12.5px] font-semibold text-[var(--fg)]">对齐深度</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label
+                v-for="opt in depthOptions"
+                :key="opt.value"
+                class="rounded-lg border border-[var(--border)] px-3 py-2 cursor-pointer transition-colors has-[:checked]:border-[var(--accent)] has-[:checked]:bg-[var(--accent-soft)]"
+                :class="{ 'opacity-60 pointer-events-none': isRunning }"
+              >
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="store.alignForm.depth"
+                    type="radio"
+                    :value="opt.value"
+                    :disabled="isRunning"
+                    class="accent-[var(--accent)]"
+                  />
+                  <span class="text-[12.5px] font-semibold text-[var(--fg)]">{{ opt.title }}</span>
+                </div>
+                <p class="mt-1 text-[11.5px] text-[var(--fg-secondary)] leading-snug">
+                  {{ opt.desc }}
+                </p>
+              </label>
+            </div>
+          </div>
+
+          <!-- 增强选项 -->
+          <div class="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-[12.5px]">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input
+                v-model="store.alignForm.qwenRescue"
+                type="checkbox"
+                :disabled="isRunning"
+                class="accent-[var(--accent)]"
+              />
+              <span class="font-medium text-[var(--fg)]">低置信行自动启用 Qwen3 兜底对齐</span>
+              <span class="text-[var(--fg-muted)]">（推荐开启，无模型时自动跳过）</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input
+                v-model="store.alignForm.spectralSnap"
+                type="checkbox"
+                :disabled="isRunning"
+                class="accent-[var(--accent)]"
+              />
+              <span class="font-medium text-[var(--fg)]">字级声谱吸附后处理（实验性）</span>
+              <span class="text-[var(--fg-muted)]">（微调逐字边界）</span>
+            </label>
+          </div>
+
+          <!-- 导出轨道与格式 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="space-y-1.5">
+              <div class="text-[12.5px] font-semibold text-[var(--fg)]">输出轨道</div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="t in TRACK_OPTIONS"
+                  :key="t.key"
+                  type="button"
+                  :disabled="isRunning"
+                  class="rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer"
+                  :class="
+                    enabledTracks.has(t.key)
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-active)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-secondary)]'
+                  "
+                  @click="toggleTrack(t.key)"
+                >
+                  {{ t.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[12.5px] font-semibold text-[var(--fg)]">输出格式</div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="fmt in FORMAT_OPTIONS"
+                  :key="fmt.key"
+                  type="button"
+                  :disabled="isRunning"
+                  class="rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer"
+                  :class="
+                    store.alignForm.formats.includes(fmt.key)
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-active)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-secondary)]'
+                  "
+                  @click="toggleFormat(fmt.key)"
+                >
+                  {{ fmt.label }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 导出目录与开关 -->
+          <div class="space-y-2">
+            <div class="flex items-center gap-2">
+              <input
+                v-model="store.alignForm.outdir"
+                type="text"
+                :disabled="isRunning"
+                :placeholder="defaultOutdirHint"
+                aria-label="打轴完成后字幕输出目录"
+                class="flex-1 min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px] disabled:bg-[var(--surface-alt)]"
+              />
+              <button
+                type="button"
+                :disabled="isRunning"
+                class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] disabled:opacity-45 cursor-pointer shrink-0"
+                @click="browseOutdir"
+              >
+                目录…
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-4 text-[12.5px]">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  v-model="store.alignForm.autoExport"
+                  type="checkbox"
+                  :disabled="isRunning"
+                  class="accent-[var(--accent)]"
+                />
+                <span>打轴完成后自动导出字幕</span>
+              </label>
+              <label
+                class="flex items-center gap-1.5 cursor-pointer"
+                :class="{ 'opacity-45 pointer-events-none': !store.alignForm.autoExport }"
+              >
+                <input
+                  v-model="store.alignForm.openWhenDone"
+                  type="checkbox"
+                  :disabled="isRunning || !store.alignForm.autoExport"
+                  class="accent-[var(--accent)]"
+                />
+                <span>导出后打开文件夹</span>
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 操作、进度条与两段式安全停止 -->
+      <section class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              v-if="!isRunning"
+              type="button"
+              :disabled="!store.alignValidation.canStart"
+              class="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-2 text-[14px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+              @click="store.startAlignment()"
+            >
+              <Play class="h-4 w-4 fill-current" />
+              开始 AI 打轴
+            </button>
+
+            <button
+              v-else
+              type="button"
+              class="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-[13.5px] font-semibold transition-colors cursor-pointer"
+              :class="
+                store.alignStatus === 'stopping'
+                  ? 'border-[var(--danger)] bg-[var(--danger)] text-white hover:opacity-90'
+                  : 'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[#f9dce4]'
+              "
+              @click="store.requestStopAlignment()"
+            >
+              <Square class="h-3.5 w-3.5 fill-current" />
+              {{
+                store.alignStatus === 'stopping'
+                  ? '再次点击强制终止进程树'
+                  : '安全停止（当前阶段结束后释放显存）'
+              }}
+            </button>
+
+            <span
+              v-if="!isRunning && store.alignValidation.blockingReason"
+              class="text-[12.5px] text-[var(--fg-secondary)]"
+            >
+              {{ store.alignValidation.blockingReason }}
+            </span>
+
+            <span
+              v-else-if="isRunning"
+              class="text-[13px] font-medium text-[var(--accent-active)]"
+            >
+              {{ store.alignStage || '正在初始化…' }}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-3 text-[12.5px]">
+            <span
+              v-if="isRunning || store.alignPercent > 0"
+              class="tabular-nums font-semibold text-[var(--fg-secondary)]"
+            >
+              {{ store.alignPercent }}% · 已用时 {{ formatElapsedSeconds(store.alignElapsedSec) }}
+            </span>
+            <button
+              type="button"
+              class="text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
+              @click="emit('openProject')"
+            >
+              已有工程文件？点此打开或拖入
+            </button>
+          </div>
+        </div>
+
+        <!-- 进度条 -->
+        <div
+          v-if="isRunning || store.alignPercent > 0"
+          class="h-2 w-full rounded-full bg-[var(--surface-alt)] overflow-hidden border border-[var(--border)]"
+        >
+          <div
+            class="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+            :style="{ width: `${Math.max(2, store.alignPercent)}%` }"
+          />
+        </div>
+
+        <!-- 失败提示 -->
+        <div
+          v-if="store.alignError"
+          class="flex items-start gap-2 rounded-lg border border-[#efb9c6] bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[var(--danger)]"
+        >
+          <AlertTriangle class="h-4 w-4 mt-0.5 shrink-0" />
+          <span class="break-all">{{ store.alignError }}</span>
+        </div>
+
+        <!-- 折叠推理日志抽屉（延续 ui_theme.py 的深紫灰日志色板） -->
+        <div class="rounded-lg border border-[#3d3347] overflow-hidden bg-[#2a2230] text-[#f4edf7]">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between px-3 py-2 text-[12.5px] font-medium hover:bg-[#342a3b] transition-colors cursor-pointer"
+            @click="logsExpanded = !logsExpanded"
+          >
+            <span class="flex items-center gap-2">
+              <span>推理日志</span>
+              <span class="text-[#b9afc0] text-[11.5px] tabular-nums">
+                ({{ store.alignLogs.length }} 条)
+              </span>
+            </span>
+            <ChevronUp v-if="logsExpanded" class="h-4 w-4 text-[#b9afc0]" />
+            <ChevronDown v-else class="h-4 w-4 text-[#b9afc0]" />
+          </button>
+
+          <div
+            v-show="logsExpanded"
+            ref="logScrollRef"
+            class="max-h-56 overflow-auto border-t border-[#3d3347] px-3 py-2 text-[12px] leading-relaxed tabular-nums space-y-0.5"
+          >
+            <div v-if="!store.alignLogs.length" class="text-[#b9afc0]">
+              点击「开始 AI 打轴」后，这里会实时输出阶段进度与模型日志。
+            </div>
+            <div
+              v-for="entry in store.alignLogs"
+              :key="entry.id"
+              class="break-all"
+              :class="{
+                'text-[#ff9db4]': entry.level === 'ERROR' || entry.level === 'CRITICAL',
+                'text-[#f4cd75]': entry.level === 'WARNING',
+                'text-[#f4edf7]': entry.level !== 'ERROR' && entry.level !== 'CRITICAL' && entry.level !== 'WARNING',
+              }"
+            >
+              {{ entry.message }}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 最近打开的工程快捷入口 -->
+      <section
+        v-if="store.recentProjects.length > 0"
+        class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center gap-2"
+      >
+        <span class="text-[12.5px] font-semibold text-[var(--fg-secondary)] shrink-0">
+          最近打开的工程：
+        </span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span
+            v-for="item in store.recentProjects"
+            :key="item.path"
+            class="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] text-[12px]"
+          >
+            <button
+              type="button"
+              :disabled="isRunning"
+              :title="item.path"
+              class="px-2.5 py-1 font-medium text-[var(--fg)] hover:text-[var(--accent-active)] disabled:opacity-45 cursor-pointer"
+              @click="emit('openRecentProject', item.path)"
+            >
+              {{ item.name }}
+            </button>
+            <button
+              type="button"
+              aria-label="从最近列表移除"
+              class="pr-2 py-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+              @click="store.dismissRecentProject(item.path)"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </span>
+        </div>
+      </section>
+    </div>
+  </main>
+</template>

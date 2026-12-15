@@ -1,0 +1,377 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ArrowDown, ArrowUp, FolderOpen, FolderOutput, X } from 'lucide-vue-next'
+import { pickExportDirectory } from '../api/bridge'
+import { useProjectStore } from '../stores/project'
+import {
+  FORMAT_OPTIONS,
+  TRACK_OPTIONS,
+  type ExportFormatKey,
+  type TrackKey,
+} from '../types/project'
+import { attachDialogLightDismiss } from '../utils/dialogFallback'
+
+const props = defineProps<{
+  open: boolean
+}>()
+
+const emit = defineEmits<{
+  close: []
+}>()
+
+const store = useProjectStore()
+const dialogRef = ref<HTMLDialogElement | null>(null)
+let cleanupLightDismiss: (() => void) | null = null
+
+const trackOrder = ref<TrackKey[]>(['ja', 'romaji', 'zh', 'en'])
+const enabledTracks = ref<Set<TrackKey>>(new Set(['ja', 'romaji', 'zh', 'en']))
+const selectedFormats = ref<ExportFormatKey[]>(['srt', 'ass'])
+const outdir = ref('')
+
+const conflicts = ref<string[]>([])
+const exporting = ref(false)
+const errorMsg = ref('')
+const exportedFiles = ref<string[]>([])
+
+function parseProjectTrackSpec(spec: string): { order: TrackKey[]; enabled: Set<TrackKey> } {
+  const map: Record<string, TrackKey> = { 日: 'ja', 罗: 'romaji', 中: 'zh', 英: 'en' }
+  const found: TrackKey[] = []
+  for (const ch of spec) {
+    const k = map[ch]
+    if (k && !found.includes(k)) found.push(k)
+  }
+  const all: TrackKey[] = ['ja', 'romaji', 'zh', 'en']
+  const order = [...found, ...all.filter((k) => !found.includes(k))]
+  return { order, enabled: new Set(found.length ? found : all) }
+}
+
+function buildTrackSpec(): string {
+  const charMap: Record<TrackKey, string> = { ja: '日', romaji: '罗', zh: '中', en: '英' }
+  return trackOrder.value
+    .filter((k) => enabledTracks.value.has(k))
+    .map((k) => charMap[k])
+    .join('')
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    const dlg = dialogRef.value
+    if (!dlg) return
+    if (isOpen && !dlg.open) {
+      const parsed = parseProjectTrackSpec(store.project?.tracks || '日罗中英')
+      trackOrder.value = parsed.order
+      enabledTracks.value = parsed.enabled
+      selectedFormats.value = [...(store.project?.formats ?? ['srt', 'ass'])]
+      outdir.value = store.project?.outdir ?? ''
+      conflicts.value = []
+      errorMsg.value = ''
+      exportedFiles.value = []
+      dlg.showModal()
+    } else if (!isOpen && dlg.open) {
+      dlg.close('')
+    }
+  },
+)
+
+onMounted(() => {
+  if (dialogRef.value) {
+    cleanupLightDismiss = attachDialogLightDismiss(dialogRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  cleanupLightDismiss?.()
+})
+
+function onDialogClose() {
+  if (dialogRef.value) {
+    dialogRef.value.returnValue = ''
+  }
+  emit('close')
+}
+
+function closeDialog() {
+  dialogRef.value?.close('')
+}
+
+function toggleTrack(k: TrackKey) {
+  const next = new Set(enabledTracks.value)
+  if (next.has(k)) {
+    if (next.size <= 1) return
+    next.delete(k)
+  } else {
+    next.add(k)
+  }
+  enabledTracks.value = next
+}
+
+function moveTrack(index: number, delta: -1 | 1) {
+  const target = index + delta
+  if (target < 0 || target >= trackOrder.value.length) return
+  const arr = [...trackOrder.value]
+  const [item] = arr.splice(index, 1)
+  arr.splice(target, 0, item)
+  trackOrder.value = arr
+}
+
+function toggleFormat(fmt: ExportFormatKey) {
+  const idx = selectedFormats.value.indexOf(fmt)
+  if (idx >= 0) {
+    if (selectedFormats.value.length <= 1) return
+    selectedFormats.value.splice(idx, 1)
+  } else {
+    selectedFormats.value.push(fmt)
+  }
+}
+
+async function chooseDirectory() {
+  const chosen = await pickExportDirectory(outdir.value || undefined)
+  if (chosen) {
+    outdir.value = chosen
+    conflicts.value = []
+  }
+}
+
+const defaultDirHint = computed(() => {
+  if (outdir.value.trim()) return outdir.value.trim()
+  const media = store.project?.paths.media?.trim()
+  if (media) {
+    return media.replace(/[\\/][^\\/]+$/, '')
+  }
+  return '尚未指定目录，请先选择导出目录'
+})
+
+async function handleExport(forceOverwrite = false) {
+  errorMsg.value = ''
+  exportedFiles.value = []
+  const trackSpec = buildTrackSpec()
+  if (!trackSpec) {
+    errorMsg.value = '请至少保留一条输出轨道'
+    return
+  }
+  if (!selectedFormats.value.length) {
+    errorMsg.value = '请至少选择一种输出格式'
+    return
+  }
+
+  store.updateExportSettings({
+    tracks: trackSpec,
+    formats: [...selectedFormats.value],
+    outdir: outdir.value.trim(),
+  })
+
+  exporting.value = true
+  try {
+    if (!forceOverwrite) {
+      const existing = await store.checkExportConflicts()
+      if (existing.length > 0) {
+        conflicts.value = existing
+        return
+      }
+    }
+    conflicts.value = []
+    exportedFiles.value = await store.runExport()
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    exporting.value = false
+  }
+}
+</script>
+
+<template>
+  <dialog
+    ref="dialogRef"
+    class="app-dialog"
+    closedby="any"
+    aria-labelledby="export-title"
+    @close="onDialogClose"
+  >
+    <div class="p-5 flex flex-col gap-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="export-title" class="text-[16px] font-bold text-[var(--fg)]">
+            字幕轨道与导出
+          </h1>
+          <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
+            直接基于当前校对结果导出成品字幕，不触发任何模型推理。
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="关闭弹窗"
+          class="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--fg)] cursor-pointer"
+          @click="closeDialog"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <!-- 轨道勾选与排序 -->
+      <div class="space-y-1.5">
+        <div class="text-[12.5px] font-semibold text-[var(--fg)]">输出轨道与上下顺序</div>
+        <div class="grid grid-cols-2 gap-2">
+          <div
+            v-for="(key, idx) in trackOrder"
+            :key="key"
+            class="flex items-center justify-between rounded-lg border border-[var(--border)] px-2.5 py-1.5"
+            :class="enabledTracks.has(key) ? 'bg-[var(--accent-soft)] border-[#d7c9f5]' : 'bg-[var(--surface-alt)] opacity-70'"
+          >
+            <label class="flex items-center gap-2 text-[13px] cursor-pointer">
+              <input
+                type="checkbox"
+                :checked="enabledTracks.has(key)"
+                class="accent-[var(--accent)]"
+                @change="toggleTrack(key)"
+              />
+              <span class="font-medium">
+                {{ TRACK_OPTIONS.find((t) => t.key === key)?.label }}
+              </span>
+            </label>
+            <div class="flex items-center gap-0.5">
+              <button
+                type="button"
+                :disabled="idx === 0"
+                aria-label="上移轨道"
+                class="rounded p-0.5 hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                @click="moveTrack(idx, -1)"
+              >
+                <ArrowUp class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                :disabled="idx === trackOrder.length - 1"
+                aria-label="下移轨道"
+                class="rounded p-0.5 hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                @click="moveTrack(idx, 1)"
+              >
+                <ArrowDown class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 格式多选 -->
+      <div class="space-y-1.5">
+        <div class="text-[12.5px] font-semibold text-[var(--fg)]">字幕格式</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <label
+            v-for="fmt in FORMAT_OPTIONS"
+            :key="fmt.key"
+            class="flex items-start gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 cursor-pointer hover:bg-[var(--surface-alt)]"
+            :class="{ 'border-[var(--accent)] bg-[var(--accent-soft)]': selectedFormats.includes(fmt.key) }"
+          >
+            <input
+              type="checkbox"
+              :checked="selectedFormats.includes(fmt.key)"
+              class="mt-0.5 accent-[var(--accent)]"
+              @change="toggleFormat(fmt.key)"
+            />
+            <span class="min-w-0">
+              <span class="block text-[13px] font-medium text-[var(--fg)]">
+                {{ fmt.label }}
+                <span class="text-[11.5px] text-[var(--fg-muted)] tabular-nums">{{ fmt.ext }}</span>
+              </span>
+              <span class="block text-[11.5px] text-[var(--fg-secondary)]">{{ fmt.hint }}</span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 导出目录 -->
+      <div class="space-y-1.5">
+        <div class="text-[12.5px] font-semibold text-[var(--fg)]">导出目录</div>
+        <div class="flex items-center gap-2">
+          <input
+            v-model="outdir"
+            type="text"
+            :placeholder="defaultDirHint"
+            aria-label="字幕导出目录"
+            class="flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12.5px]"
+          />
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+            @click="chooseDirectory"
+          >
+            <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
+            浏览…
+          </button>
+        </div>
+      </div>
+
+      <!-- 冲突确认 -->
+      <div
+        v-if="conflicts.length > 0"
+        class="rounded-xl border border-[#ebd7a4] bg-[var(--warning-soft)] p-3 text-[12.5px] text-[var(--warning)] space-y-2"
+      >
+        <div class="font-semibold">目标目录已有同名文件，是否覆盖？</div>
+        <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
+          <li v-for="c in conflicts" :key="c" class="break-all">{{ c }}</li>
+        </ul>
+        <div class="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            class="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[12px] text-[var(--fg)] cursor-pointer"
+            @click="conflicts = []"
+          >
+            先不覆盖
+          </button>
+          <button
+            type="button"
+            class="rounded-md bg-[var(--warning)] px-3 py-1 text-[12px] font-semibold text-white cursor-pointer"
+            @click="handleExport(true)"
+          >
+            确认覆盖并导出
+          </button>
+        </div>
+      </div>
+
+      <!-- 错误提示 -->
+      <p v-if="errorMsg" class="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[var(--danger)] font-medium">
+        {{ errorMsg }}
+      </p>
+
+      <!-- 导出结果 -->
+      <div
+        v-if="exportedFiles.length > 0"
+        class="rounded-xl border border-[#bfe6d7] bg-[var(--mint-soft)] p-3 text-[12.5px] text-[var(--success)] space-y-2"
+      >
+        <div class="font-semibold">已成功导出 {{ exportedFiles.length }} 个文件：</div>
+        <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
+          <li v-for="f in exportedFiles" :key="f" class="break-all">{{ f }}</li>
+        </ul>
+        <div class="flex justify-end">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-md border border-[#9fd4bf] bg-[var(--surface)] px-3 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--accent-soft)] cursor-pointer"
+            @click="store.openOutputFolder(exportedFiles[0])"
+          >
+            <FolderOutput class="h-3.5 w-3.5 text-[var(--accent)]" />
+            打开导出目录
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="button"
+          class="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-alt)] cursor-pointer"
+          @click="closeDialog"
+        >
+          关闭
+        </button>
+        <button
+          type="button"
+          :disabled="exporting"
+          class="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-semibold text-[var(--fg-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer"
+          @click="handleExport(false)"
+        >
+          {{ exporting ? '正在导出…' : '立即导出' }}
+        </button>
+      </div>
+    </div>
+  </dialog>
+</template>

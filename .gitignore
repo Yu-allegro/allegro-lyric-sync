@@ -29,3 +29,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+
+# Tauri 2 桌面工作台产物
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/py-runtime/
+desktop/src-tauri/gen/schemas/
