@@ -47,6 +47,18 @@ jobs:
           pnpm install --frozen-lockfile || pnpm install
           pnpm test
 
+      - name: Read desktop release notes
+        id: notes
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $path = "docs/releases/v$version.md"
+          if (Test-Path $path) {
+            "body<<END_RELEASE_NOTES" >> $env:GITHUB_OUTPUT
+            Get-Content $path -Encoding utf8 >> $env:GITHUB_OUTPUT
+            "END_RELEASE_NOTES" >> $env:GITHUB_OUTPUT
+          }
+
       - name: Build and publish Tauri updater artifacts
         uses: tauri-apps/tauri-action@v0
         env:
@@ -57,6 +69,6 @@ jobs:
           projectPath: desktop
           tagName: v__VERSION__
           releaseName: 'Allegro Lyric Sync v__VERSION__'
-          releaseBody: '桌面工作台与内置打轴源码更新包（支持应用内自动更新）。'
+          releaseBody: ${{ steps.notes.outputs.body || '桌面工作台与内置打轴源码更新包（支持应用内自动更新）。' }}
           releaseDraft: false
           prerelease: false
