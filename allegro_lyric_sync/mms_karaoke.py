@@ -99,6 +99,10 @@ def select_starts(x, tokens, starts, anchors, constrained):
     return selected
 
 
+def _tracks(seg):
+    return [seg.get("words"), seg.get("pron_segments"), *(seg.get("pron_segs") or {}).values()]
+
+
 def reading_onsets(segments, starts, anchors, frames, vocab):
     """Accept an alternate initial reading only with a unique CTC match near OWSM."""
     from allegro_lyric_sync.text.ja_reading import tokenize_reading, tokenize_reading_nbest
@@ -115,6 +119,11 @@ def reading_onsets(segments, starts, anchors, frames, vocab):
     for i, (seg, start, anchor) in enumerate(zip(segments, starts, anchors, strict=True)):
         if not 350 <= start - anchor <= 2500:
             continue
+        floor = -1
+        if i:
+            prev = segments[i - 1]
+            tail = max((w["end"] for track in _tracks(prev) for w in track or []), default=0)
+            floor = max(result[i - 1], 1000 * max(prev["end"], tail))
         # Parenthesized backing vocals can be masked by a sustained lead.
         text = seg["text"].strip()
         if (
@@ -122,7 +131,7 @@ def reading_onsets(segments, starts, anchors, frames, vocab):
             and text.endswith((")", "）"))
             and start - anchor > 800
             and abs(seg["start"] * 1000 - anchor) <= 100
-            and (not i or result[i - 1] < anchor)
+            and floor < anchor
             and any(decoded[j].isalpha() for j in np.flatnonzero(abs(times - anchor) <= 160))
         ):
             result[i] = int(anchor)
@@ -145,7 +154,7 @@ def reading_onsets(segments, starts, anchors, frames, vocab):
         suffix = romaji[len(original) :][:2]
         candidates = set()
         for j in np.flatnonzero(abs(times - anchor) <= 400):
-            if times[j] >= start or (i and times[j] <= result[i - 1]):
+            if not floor < times[j] < start:
                 continue
             for alt in readings - {original}:
                 if (
@@ -161,11 +170,12 @@ def reading_onsets(segments, starts, anchors, frames, vocab):
 
 def project_damaged_line(seg, spans):
     """Use acoustic mora boundaries only for damaged lines with matching readings."""
+    from allegro_lyric_sync.text.kana_hangul import _to_hiragana
     from allegro_lyric_sync.text.kana_romaji import _split_moras, moras_to_romaji
     from allegro_lyric_sync.word_projection import project_kana_segs_to_words
 
     left, right = seg["start"], seg["end"]
-    moras = _split_moras(seg["pron"].get("kana", ""))
+    moras = _split_moras(_to_hiragana(seg["pron"].get("kana", "")))
     letters = moras_to_romaji(moras)
     if alignment_letters("".join(letters)) != alignment_letters(seg["pron"]["romaji"]):
         return
@@ -222,15 +232,26 @@ def repair_words(words, left, right, key="word"):
         i = j
     # A cluster of collapsed words may have no room even after borrowing.
     # In that case mark the whole line for review and interpolate by text length.
-    if any(w["end"] - w["start"] < 0.01 for w in sung):
+    interpolated = any(w["end"] - w["start"] < 0.01 for w in sung)
+    if interpolated:
         units = sum(len(w[key]) for w in sung)
         pos = 0
         for w in sung:
             w["start"] = left + (right - left) * pos / units
             pos += len(w[key])
             w["end"] = min(right, left + (right - left) * pos / units)
-        return True
-    return False
+    # Keep punctuation in the gap even when borrowing moved either neighbour.
+    i = 0
+    cursor = left
+    for w in words:
+        if i < len(sung) and w is sung[i]:
+            i += 1
+        else:
+            limit = sung[i]["start"] if i < len(sung) else right
+            w["start"] = max(cursor, min(limit, w["start"]))
+            w["end"] = max(w["start"], min(limit, w["end"]))
+        cursor = w["end"]
+    return interpolated
 
 
 def alignment_letters(romaji):
@@ -247,6 +268,9 @@ def retime(segments, starts, duration, line_spans=None):
         raise ValueError("Invalid MMS line count or start")
     result = copy.deepcopy(segments)
     for i, seg in enumerate(result):
+        # A missing span list marks an unaligned line with fixed Heavy timings.
+        if line_spans is not None and line_spans[i] is None:
+            continue
         left = starts[i] / 1000
         limit = starts[i + 1] / 1000 if i + 1 < len(starts) else duration
         a, b = seg["start"], seg["end"]
@@ -259,11 +283,7 @@ def retime(segments, starts, duration, line_spans=None):
             if left < last <= limit:
                 right = min(limit, max(right, last + 0.08))
         seg["start"], seg["end"] = left, right
-        tracks = [
-            seg.get("words"),
-            seg.get("pron_segments"),
-            *(seg.get("pron_segs") or {}).values(),
-        ]
+        tracks = _tracks(seg)
         seen = set()
         for track in tracks:
             if not track:
@@ -297,15 +317,10 @@ def retime(segments, starts, duration, line_spans=None):
     return result
 
 
-def refine(segments, vocals, anchors, directory, ffmpeg, check):
+def _infer(vocals, directory, ffmpeg, check):
     import torch
-    import torchaudio.functional as af
     from transformers import Wav2Vec2ForCTC
 
-    vocab = json.loads((directory / "vocab.json").read_text("utf8"))
-    tokens = [[vocab[c] for c in alignment_letters(s["pron"]["romaji"])] for s in segments]
-    if not all(tokens) or vocab["[PAD]"] != 29:
-        raise ValueError("Missing romaji or incompatible vocabulary")
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "voc.wav"
         vocals.to_file(wav)
@@ -339,16 +354,46 @@ def refine(segments, vocals, anchors, directory, ffmpeg, check):
         logits = model(x[None]).logits.log_softmax(-1).cpu()
     del model, x
     check()
+    return logits, len(audio) / 16000
+
+
+def refine(segments, vocals, anchors, directory, ffmpeg, check):
+    import torch
+    import torchaudio.functional as af
+
+    vocab = json.loads((directory / "vocab.json").read_text("utf8"))
+    indices, tokens, targets = [], [], []
+    for i, (seg, anchor) in enumerate(zip(segments, anchors, strict=True)):
+        letters = alignment_letters((seg.get("pron") or {}).get("romaji") or "")
+        if letters:
+            indices.append(i)
+            tokens.append([vocab[c] for c in letters])
+            targets.append(anchor)
+    if not tokens or vocab["[PAD]"] != 29:
+        raise ValueError("Missing romaji or incompatible vocabulary")
+    logits, duration = _infer(vocals, directory, ffmpeg, check)
     ids = sum(tokens, [])
     path, scores = af.forced_align(logits, torch.tensor([ids], dtype=torch.int32), blank=29)
     spans = af.merge_tokens(path[0], scores[0], blank=29)
     if [s.token for s in spans] != ids:
         raise ValueError("Incomplete MMS alignment")
     starts = [spans[i].start * 20 for i in np.cumsum([0] + list(map(len, tokens[:-1])))]
-    constrained = bounded(logits, tokens, np.asarray(anchors), 800)
+    constrained = bounded(logits, tokens, np.asarray(targets), 800)
     check()
-    chosen = select_starts(logits[0].numpy(), tokens, starts, anchors, constrained)
-    chosen = reading_onsets(segments, chosen, anchors, logits[0].numpy(), vocab)
-    offsets = np.cumsum([0] + list(map(len, tokens)))
-    line_spans = [spans[a:b] for a, b in zip(offsets[:-1], offsets[1:], strict=True)]
-    return retime(segments, chosen, len(audio) / 16000, line_spans)
+    chosen = select_starts(logits[0].numpy(), tokens, starts, targets, constrained)
+    chosen = reading_onsets([segments[i] for i in indices], chosen, targets, logits[0].numpy(), vocab)
+    timeline = [s["start"] * 1000 for s in segments]
+    line_spans = [None] * len(segments)
+    aligned = set(indices)
+    offset = 0
+    for i, start, row in zip(indices, chosen, tokens, strict=True):
+        row_spans = spans[offset : offset + len(row)]
+        offset += len(row)
+        if i + 1 < len(segments) and i + 1 not in aligned and start >= timeline[i + 1]:
+            # A late match beyond a fixed row cannot be used on this line.
+            continue
+        if i and line_spans[i - 1] is None:
+            start = max(start, segments[i - 1]["end"] * 1000)
+        timeline[i] = start
+        line_spans[i] = row_spans
+    return retime(segments, timeline, duration, line_spans)

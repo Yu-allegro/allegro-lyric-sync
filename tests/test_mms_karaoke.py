@@ -56,6 +56,16 @@ def test_mms_local_discovery_and_route(monkeypatch, tmp_path):
     assert not pipeline._use_mms("ja", ja, None)
     monkeypatch.setenv("ALLEGRO_MMS_MODEL_DIR", str(folder))
     assert pipeline._mms_directory() == folder
+    monkeypatch.setenv("ALLEGRO_MMS_MODEL_DIR", str(tmp_path / "missing"))
+    assert pipeline._mms_directory() is None
+    monkeypatch.delenv("ALLEGRO_MMS_MODEL_DIR")
+    desktop = tmp_path / "desktop"
+    monkeypatch.setenv("ALLEGRO_SYNC_ENV", str(desktop / "settings.env"))
+    local = desktop / ".models" / folder.name
+    local.mkdir(parents=True)
+    for asset in folder.iterdir():
+        (local / asset.name).touch()
+    assert pipeline._mms_directory() == local
 
 
 def test_hangul_lyrics_use_romanization():
@@ -81,6 +91,12 @@ def test_alternate_reading_requires_acoustic_suffix(monkeypatch):
     for i, letter in enumerate("midoriga"):
         frames[50 + i, vocab[letter]] = 2
     assert reading_onsets([seg], [2000], [1100], frames, vocab) == [1000]
+    prev = dict(seg, start=0, end=1.5)
+    assert reading_onsets([prev, seg], [0, 2000], [0, 1100], frames, vocab) == [0, 2000]
+    prev["end"] = 0.9
+    assert reading_onsets([prev, seg], [0, 2000], [0, 1100], frames, vocab) == [0, 1000]
+    prev["pron_segs"] = {"kana": [{"start": 0, "end": 1.1}]}
+    assert reading_onsets([prev, seg], [0, 2000], [0, 1100], frames, vocab) == [0, 2000]
     frames[57, :] = 0
     assert reading_onsets([seg], [2000], [1100], frames, vocab) == [2000]
 
@@ -105,6 +121,11 @@ def test_mms_repairs_collapsed_words_and_tail():
     assert result["end"] == pytest.approx(2.28)
     assert all(1 <= w["start"] < w["end"] <= 2.28 + 1e-6 for w in result["words"])
     assert orig[0]["end"] == 0.2
+    orig[0]["pron"]["kana"] = "そらえ"
+    spans = [SimpleNamespace(start=t, end=t + 1) for t in (50, 55, 60, 65, 95)]
+    projected = retime(orig, [1000], 3, [spans])[0]
+    assert projected["words"][1]["start"] == pytest.approx(1.9)
+    assert not projected.get("mms_interpolated")
 
 
 def test_retime_repairs_romanized_highlights():
@@ -124,5 +145,125 @@ def test_backing_vocal_requires_nearby_speech_and_agreement():
     assert reading_onsets([seg], [2000], [1000], frames, {"i": 9}) == [2000]
     frames[55, 9] = 2
     assert reading_onsets([seg], [2000], [1000], frames, {"i": 9}) == [1000]
+    prev = {"start": 0, "end": 1.4}
+    starts = reading_onsets([prev, seg], [0, 2000], [0, 1000], frames, {"i": 9})
+    assert starts == [0, 2000]
+    assert retime([prev, dict(seg, end=2.6)], starts, 3)[0]["end"] == 1.4
     seg["start"] = 1.5
     assert reading_onsets([seg], [2000], [1000], frames, {"i": 9}) == [2000]
+
+
+@pytest.mark.parametrize("frame, expected", [
+    (10, [0.2, 1, 2, 3, 4.2]),
+    (55, [0, 1, 2, 3, 4.2]),
+    (None, [0, 1, 2, 3, 4]),
+])
+def test_auto_mms_mixed_lines(monkeypatch, tmp_path, frame, expected):
+    from types import SimpleNamespace
+
+    import torch
+
+    from allegro_lyric_sync import mms_karaoke, pipeline
+
+    for name in ("config.json", "model.safetensors"):
+        (tmp_path / name).touch()
+    (tmp_path / "vocab.json").write_text('{"[PAD]":29,"a":1,"i":9}')
+    monkeypatch.setenv("ALLEGRO_MMS_MODEL_DIR", str(tmp_path))
+    settings = SimpleNamespace(alignment=SimpleNamespace(language="ja"), audio=object())
+    runner = pipeline.LyricSyncPipeline(settings)
+    rows = [
+        SimpleNamespace(text=text, start_time=i, end_time=i + 0.7, confidence=1, word_segments=[])
+        for i, text in enumerate(["あ", "♪", "1234", "ー", "い"])
+    ]
+    separator = SimpleNamespace(separate=lambda *a, **k: SimpleNamespace(vocals=object()))
+    monkeypatch.setattr("allegro_lyric_sync.audio.separator.get_shared_separator", lambda _: separator)
+    monkeypatch.setattr("allegro_lyric_sync.memory.release_models", lambda: None)
+    monkeypatch.setattr("allegro_lyric_sync.alignment.factory.EngineFactory.get_engine",
+                        lambda *a: pytest.fail("unexpected preview"))
+    monkeypatch.setattr(pipeline, "_ffmpeg_executable", lambda: "ffmpeg")
+    monkeypatch.setattr(runner, "_run_deep_stage", lambda *a, **k: dict(
+        results=rows, pron_data={}, engine=object(), mms_anchors=[400, 1000, 2000, 3000, 4000]
+    ))
+
+    calls = []
+
+    def infer(*args):
+        calls.append(True)
+        if frame is None:
+            raise RuntimeError("model unavailable")
+        logits = torch.full((1, 250, 30), -10.0)
+        logits[:, :, 29] = 0
+        logits[0, frame, 1] = logits[0, 210, 9] = 10
+        return logits, 5
+
+    monkeypatch.setattr(mms_karaoke, "_infer", infer)
+    outcome = runner.sync_audio(object(), rows, with_melody=False, qwen_rescue=False)
+    assert calls == [True]
+    assert outcome.routing["route"] == "heavy"
+    assert outcome.routing["mms_karaoke"] == ("fallback" if frame is None else "applied")
+    assert [s["start"] for s in outcome.segments] == expected
+    assert [s["end"] for s in outcome.segments] == [r.end_time for r in rows]
+
+
+@pytest.mark.parametrize("text", ["Party", "Partyへ"])
+def test_party_acoustic_projection(text):
+    from types import SimpleNamespace
+
+    from allegro_lyric_sync.text.align_target import derive_ja_display_units
+
+    units = derive_ja_display_units(text)
+    pron = {key: "".join(parts) for key, parts in units.owners.items()}
+    seg = dict(text=text, start=0, end=0.2, pron=pron,
+               words=[dict(word=text, start=0, end=0, confidence=0.1)])
+    spans = [SimpleNamespace(start=50 + i * 5, end=52 + i * 5)
+             for i in range(len(pron["romaji"]))]
+    result = retime([seg], [1000], 3, [spans])[0]
+    words = result["words"]
+    assert words[0]["word"] == "Party"
+    assert words[0]["confidence"] is None
+    assert words[0]["start"] == 1
+    assert not result.get("mms_interpolated")
+    if text == "Partyへ":
+        assert words[1]["word"] == "へ"
+        assert words[0]["end"] == words[1]["start"] == 1.8
+    else:
+        assert words[0]["end"] == pytest.approx(result["end"])
+    pron["romaji"] = "wrong"
+    assert retime([seg], [1000], 3, [spans])[0]["words"] == [
+        dict(word=text, start=1, end=result["end"], confidence=0.1)
+    ]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_repair_punctuation_between_words(fallback):
+    from allegro_lyric_sync.mms_karaoke import repair_words
+
+    words = [dict(word=c, start=a, end=b) for c, a, b in zip(
+        "空へ、行", [1, 1.2, 1.2, 1.3], [1.2, 1.2, 1.2, 1.6], strict=True
+    )]
+    if fallback:
+        for w in words:
+            w["start"] = w["end"] = 1
+    right = 1.02 if fallback else 1.6
+    assert repair_words(words, 1, right) is fallback
+    assert words[1]["end"] == words[2]["start"] == words[2]["end"] == words[3]["start"]
+    assert all(1 <= w["start"] <= w["end"] <= right for w in words)
+
+
+def test_punctuation_before_collapsed_pronunciation():
+    from allegro_lyric_sync.mms_karaoke import repair_words
+
+    track = [
+        dict(text="、", start=0.4, end=0.4),
+        dict(text="ka", start=0.4, end=0.4),
+        dict(text="na", start=0.6, end=1),
+    ]
+    assert not repair_words(track, 0, 1, "text")
+    assert track[0]["start"] == track[0]["end"] == track[1]["start"] == 0
+    assert track[1]["end"] == track[2]["start"] == 0.6
+
+
+def test_party_rejects_unrelated_kana():
+    from allegro_lyric_sync.word_projection import project_kana_segs_to_words
+
+    assert project_kana_segs_to_words("Party", [dict(text="パンダ", start=0, end=1)], 0, 1) is None

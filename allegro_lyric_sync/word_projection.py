@@ -252,6 +252,19 @@ def project_kana_segs_to_words(
                 matched_pos = pos + offset
                 break
 
+        if (
+            matched_pos is None
+            and pos < n_kana
+            and _is_kana_char(kana_chars[pos][0])
+            and re.fullmatch("[A-Za-z][A-Za-z']*", surface_unit)
+        ):
+            # Mixed Japanese lines use English display kana, not the Latin spelling.
+            from allegro_lyric_sync.text.align_target import derive_en_display_units
+
+            kana = _norm_kana_only("".join(derive_en_display_units(surface_unit).owners["kana"]))
+            if kana and _match_at(kana_chars, pos, kana):
+                matched_pos, read_unit = pos, kana
+
         if matched_pos is None:
             # Handle minor reading differences where a trailing/middle vowel differs in length
             if pos < n_kana and len(read_unit) >= 2 and _kana_char_matches(kana_chars[pos][0], read_unit[0]):
