@@ -1,4 +1,4 @@
-"""Opt-in local Japanese karaoke onset refinement. No weight downloads."""
+"""Local Japanese karaoke onset refinement. No weight downloads."""
 
 import copy
 import json
@@ -99,7 +99,149 @@ def select_starts(x, tokens, starts, anchors, constrained):
     return selected
 
 
-def retime(segments, starts, duration):
+def reading_onsets(segments, starts, anchors, frames, vocab):
+    """Accept an alternate initial reading only with a unique CTC match near OWSM."""
+    from allegro_lyric_sync.text.ja_reading import tokenize_reading, tokenize_reading_nbest
+    from allegro_lyric_sync.text.kana_romaji import kana_to_romaji
+
+    labels = frames.argmax(axis=1)
+    first = np.flatnonzero(np.r_[True, labels[1:] != labels[:-1]] & (labels != 29))
+    times = first * 20
+    alphabet = {v: k for k, v in vocab.items()}
+    decoded = "".join(
+        alphabet.get(labels[i], "?") if labels[i] in range(1, 27) else "|" for i in first
+    )
+    result = starts.copy()
+    for i, (seg, start, anchor) in enumerate(zip(segments, starts, anchors, strict=True)):
+        if not 350 <= start - anchor <= 2500:
+            continue
+        # Parenthesized backing vocals can be masked by a sustained lead.
+        text = seg["text"].strip()
+        if (
+            text.startswith(("(", "（"))
+            and text.endswith((")", "）"))
+            and start - anchor > 800
+            and abs(seg["start"] * 1000 - anchor) <= 100
+            and (not i or result[i - 1] < anchor)
+            and any(decoded[j].isalpha() for j in np.flatnonzero(abs(times - anchor) <= 160))
+        ):
+            result[i] = int(anchor)
+            continue
+        match = re.match(r"[一-鿿]{1,4}(?![一-鿿])", seg["text"])
+        if not match:
+            continue
+        surface = match.group()
+        readings = {
+            kana_to_romaji(nodes[0].reading)
+            for nodes in [tokenize_reading(surface), *tokenize_reading_nbest(surface)]
+            if len(nodes) == 1 and nodes[0].reading
+        }
+        romaji = re.sub("[^a-z]", "", seg["pron"]["romaji"].lower())
+        original = next(
+            (r for r in sorted(readings, key=len, reverse=True) if romaji.startswith(r)), ""
+        )
+        if not original or len(romaji) < len(original) + 2:
+            continue
+        suffix = romaji[len(original) :][:2]
+        candidates = set()
+        for j in np.flatnonzero(abs(times - anchor) <= 400):
+            if times[j] >= start or (i and times[j] <= result[i - 1]):
+                continue
+            for alt in readings - {original}:
+                if (
+                    alt.isascii()
+                    and len(alt) >= 4
+                    and decoded[j : j + len(alt) + 3].replace("|", "").startswith(alt + suffix)
+                ):
+                    candidates.add(int(times[j]))
+        if len(candidates) == 1:
+            result[i] = candidates.pop()
+    return result
+
+
+def project_damaged_line(seg, spans):
+    """Use acoustic mora boundaries only for damaged lines with matching readings."""
+    from allegro_lyric_sync.text.kana_romaji import _split_moras, moras_to_romaji
+    from allegro_lyric_sync.word_projection import project_kana_segs_to_words
+
+    left, right = seg["start"], seg["end"]
+    moras = _split_moras(seg["pron"].get("kana", ""))
+    letters = moras_to_romaji(moras)
+    if alignment_letters("".join(letters)) != alignment_letters(seg["pron"]["romaji"]):
+        return
+    kana = []
+    offset = 0
+    for mora, roman in zip(moras, letters, strict=True):
+        size = len(alignment_letters(roman))
+        if not size:
+            continue
+        if offset >= len(spans):
+            return
+        start = spans[offset].start * 0.02
+        if not kana:
+            if abs(start - left) > 0.2:
+                return
+            start = left
+        elif start <= kana[-1]["start"] or start >= right:
+            return
+        else:
+            kana[-1]["end"] = start
+        kana.append({"text": mora, "start": start, "end": right, "resolved": True})
+        offset += size
+    if offset != len(spans):
+        return
+    projected = project_kana_segs_to_words(seg["text"], kana, left, right)
+    if projected:
+        seg["words"] = projected
+
+
+def repair_words(words, left, right, key="word"):
+    """Interpolate collapsed runs between their nearest usable neighbours."""
+    if not words:
+        return
+    sung = [w for w in words if re.search(r"\w", w.get(key, ""))]
+    i = 0
+    while i < len(sung):
+        if sung[i]["end"] - sung[i]["start"] >= 0.01:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(sung) and sung[j]["end"] - sung[j]["start"] < 0.01:
+            j += 1
+        lo = sung[i - 1]["end"] if i else left
+        hi = sung[j]["start"] if j < len(sung) else right
+        if hi - lo < 0.02 * (j - i):
+            if j < len(sung):
+                hi = sung[j]["start"] = (hi + sung[j]["end"]) / 2
+            if i:
+                lo = sung[i - 1]["end"] = (lo + sung[i - 1]["start"]) / 2
+        if hi > lo:
+            step = (hi - lo) / (j - i)
+            for n, w in enumerate(sung[i:j]):
+                w["start"], w["end"] = lo + step * n, min(hi, lo + step * (n + 1))
+        i = j
+    # A cluster of collapsed words may have no room even after borrowing.
+    # In that case mark the whole line for review and interpolate by text length.
+    if any(w["end"] - w["start"] < 0.01 for w in sung):
+        units = sum(len(w[key]) for w in sung)
+        pos = 0
+        for w in sung:
+            w["start"] = left + (right - left) * pos / units
+            pos += len(w[key])
+            w["end"] = min(right, left + (right - left) * pos / units)
+        return True
+    return False
+
+
+def alignment_letters(romaji):
+    if re.search("[가-힣]", romaji):
+        from allegro_lyric_sync.text.ko_reading import hangul_to_romaja
+
+        romaji = hangul_to_romaja(romaji)
+    return re.findall("[a-z]", romaji.lower())
+
+
+def retime(segments, starts, duration, line_spans=None):
     """Rescale all child tracks together, committing only a complete timeline."""
     if len(segments) != len(starts) or not starts or starts[0] < 0:
         raise ValueError("Invalid MMS line count or start")
@@ -111,6 +253,11 @@ def retime(segments, starts, duration):
         if not (b > a and left < limit <= duration):
             raise ValueError("Non-monotonic timeline")
         right = min(limit, b if b > left + 0.1 else left + (b - a))
+        if line_spans is not None:
+            # A previously misplaced Heavy line can have a near-zero duration.
+            last = line_spans[i][-1].end * 0.02
+            if left < last <= limit:
+                right = min(limit, max(right, last + 0.08))
         seg["start"], seg["end"] = left, right
         tracks = [
             seg.get("words"),
@@ -132,6 +279,21 @@ def retime(segments, starts, duration):
                     item[field] = max(left, min(right, left + fraction * (right - left)))
                 if item["end"] < item["start"]:
                     raise ValueError("Collapsed child timing")
+        if line_spans is not None and (
+            abs(a - left) > 0.8
+            or right - left > 2 * (b - a)
+            or any(
+                w["end"] - w["start"] < 0.01 and re.search(r"\w", w["word"])
+                for w in seg.get("words") or []
+            )
+        ):
+            project_damaged_line(seg, line_spans[i])
+        interpolated = repair_words(seg.get("words"), left, right)
+        for track in tracks[1:]:
+            interpolated = repair_words(track, left, right, "text") or interpolated
+        if interpolated:
+            seg["confidence"] = 0.0
+            seg["mms_interpolated"] = True
     return result
 
 
@@ -141,9 +303,7 @@ def refine(segments, vocals, anchors, directory, ffmpeg, check):
     from transformers import Wav2Vec2ForCTC
 
     vocab = json.loads((directory / "vocab.json").read_text("utf8"))
-    tokens = [
-        [vocab[c] for c in re.findall("[a-z]", s["pron"]["romaji"].lower())] for s in segments
-    ]
+    tokens = [[vocab[c] for c in alignment_letters(s["pron"]["romaji"])] for s in segments]
     if not all(tokens) or vocab["[PAD]"] != 29:
         raise ValueError("Missing romaji or incompatible vocabulary")
     with tempfile.TemporaryDirectory() as tmp:
@@ -188,4 +348,7 @@ def refine(segments, vocals, anchors, directory, ffmpeg, check):
     constrained = bounded(logits, tokens, np.asarray(anchors), 800)
     check()
     chosen = select_starts(logits[0].numpy(), tokens, starts, anchors, constrained)
-    return retime(segments, chosen, len(audio) / 16000)
+    chosen = reading_onsets(segments, chosen, anchors, logits[0].numpy(), vocab)
+    offsets = np.cumsum([0] + list(map(len, tokens)))
+    line_spans = [spans[a:b] for a, b in zip(offsets[:-1], offsets[1:], strict=True)]
+    return retime(segments, chosen, len(audio) / 16000, line_spans)

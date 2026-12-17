@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +30,28 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _mms_directory() -> Path | None:
+    """Resolve only explicitly installed, local safetensors assets."""
+    override = os.getenv("ALLEGRO_MMS_MODEL_DIR", "").strip()
+    if override.lower() in {"off", "0"}:
+        return None
+    roots = [Path(__file__).resolve().parents[1]]
+    if env_file := os.getenv("ALLEGRO_SYNC_ENV"):
+        roots.insert(0, Path(env_file).resolve().parent)
+    candidates = [Path(override)] if override else [p / ".models" / "mms-karaoke" for p in roots]
+    for folder in candidates:
+        if all((folder / name).is_file() for name in ("config.json", "vocab.json", "model.safetensors")):
+            return folder
+    return None
+
+
+def _use_mms(lang, lyric_lines, min_depth):
+    if lang != "ja" or min_depth == "fast":
+        return False
+    return any(re.search(r"[ぁ-ゖァ-ヺ]", line.text) for line in lyric_lines) and _mms_directory() is not None
+
 
 # 원본 worker.py의 깊이 어휘 그대로. 값을 바꾸지 마라 — 라우팅 문턱값이 이 이름에 묶여 있다.
 _DEPTH_FAST = "fast"
@@ -435,7 +458,7 @@ class LyricSyncPipeline:
         from allegro_lyric_sync.alignment.factory import EngineFactory
 
         # Forced deep runs never use the preview alignment or its score.
-        want_deep = min_depth in (_DEPTH_MEDIUM, _DEPTH_HEAVY)
+        want_deep = min_depth in (_DEPTH_MEDIUM, _DEPTH_HEAVY) or _use_mms(lang, lyric_lines, min_depth)
         score = None
         if not want_deep:
             logger.info("快速对齐歌词")
@@ -457,7 +480,7 @@ class LyricSyncPipeline:
         }
 
         # 사용자가 깊이를 강제하면 그대로 따른다(원본 /api/sync/local의 min_depth와 같은 뜻).
-        if min_depth is None and (score is None or score < _ROUTE_THRESHOLD):
+        if not want_deep and min_depth is None and (score is None or score < _ROUTE_THRESHOLD):
             want_deep = True
             routing["escalated_by"] = "line_log_conf_median"
         if min_depth is not None:
@@ -560,7 +583,7 @@ class LyricSyncPipeline:
             )
         results = anchor.align(vocals, lyric_lines, language=lang)
         mms_anchors = None
-        if depth == _DEPTH_HEAVY and lang == "ja" and os.getenv("ALLEGRO_MMS_MODEL_DIR"):
+        if depth == _DEPTH_HEAVY and _use_mms(lang, lyric_lines, depth):
             mms_anchors = [round(r.start_time * 1000) for r in results]
         _check_cancel(cancel_check)
 
@@ -790,7 +813,7 @@ class LyricSyncPipeline:
 
                 release_models()
                 segments = refine(
-                    segments, vocals, mms_anchors, Path(os.environ["ALLEGRO_MMS_MODEL_DIR"]),
+                    segments, vocals, mms_anchors, _mms_directory(),
                     _ffmpeg_executable(), lambda: _check_cancel(cancel_check),
                 )
                 routing["mms_karaoke"] = "applied"

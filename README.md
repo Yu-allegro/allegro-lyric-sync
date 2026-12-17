@@ -122,16 +122,20 @@ Everyric2 原版              0.060 秒          21 / 29 行
 - 运行单元测试（无需 GPU / 模型）：`pytest -m "not slow"`
 - 开源协议与致谢：本项目基于 [Everyric2](https://github.com/onpe5679/Everyric2)（Apache-2.0）重构；Windows 拖放内置 [TkinterDnD2](https://github.com/Eliav2/tkinterdnd2)（MIT，见 `allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE`）；CMUdict 与各预训练声学模型各自遵循其上游独立协议。
 
-### 可选实验功能：日语 Heavy 的 MMS 行首校准
+### 日文歌曲的本地 MMS 校准
 
-默认关闭。仅在本地非商业实验中使用。权重来自 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn)（CC BY-NC-SA 4.0），需自行准备含 config.json、vocab.json 和 model.safetensors 的目录。程序不下载、不分发权重。需要 CUDA 和额外显存。
+权重来自 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn)（CC BY-NC-SA 4.0）。仅用于本地非商业场景，程序不下载或分发权重。需要 CUDA 和额外显存。
 
-在同一 PowerShell 会话中运行，替换示例路径。
+在项目根目录或桌面版指定的环境文件旁创建 `.models/mms-karaoke/`，放入 `config.json`、`vocab.json` 和 `model.safetensors`。也可以用环境变量指定其他目录。设置 `ALLEGRO_MMS_MODEL_DIR=off` 可关闭。显式指定的路径优先，无效时不再查找其他目录。
 
 ```powershell
 $env:ALLEGRO_MMS_MODEL_DIR = 'D:\models\mms-karaoke'
-python -m allegro_lyric_sync.cli run song.mp4 lyrics.txt --depth heavy -f json,srt
+python -m allegro_lyric_sync.cli run song.mp4 lyrics.txt -f json,srt
 Remove-Item Env:ALLEGRO_MMS_MODEL_DIR
 ```
 
-程序使用分离人声、自动罗马音和原始 OWSM 锚点，在 Qwen 之后、声谱吸附之前选择行首。句尾受下一行限制，逐字与读音时间按比例映射，未重新识别逐字边界。叠唱、读音错误和长曲显存不足仍可能影响结果。缺少可用罗马音、模型加载或对齐失败时保留原时间轴。查看 JSON 的 meta.routing.mms_karaoke（applied 或 fallback）。关闭时不加载 MMS。
+检测到完整权重、语言为 `ja` 且歌词含日文假名时，自动模式直接进入完整流程。显式选择 `fast` 会跳过 MMS。纯汉字、纯拉丁字母歌词和未安装权重的环境沿用原有路由。
+
+程序在 Qwen 之后、声谱吸附之前结合分离人声、罗马音和 OWSM 锚点选择行首。遇到部分汉字多读音时，只有备选读音及后续音与声学输出匹配才调整起点，不改写用户文本。句尾参考末音并受下一行限制。逐字时间通常按比例映射，严重错位或时长塌缩时尝试按 MMS 音拍重新投影，必要时插值。整行按字数插值会标记 `mms_interpolated`，请人工复核。
+
+检查 JSON 的 `meta.routing.mms_karaoke`。成功为 `applied`，加载或对齐失败为 `fallback`，保留原时间轴。未进入 MMS 时该字段缺省。长曲、叠唱和特殊读音仍可能需要手动校对。

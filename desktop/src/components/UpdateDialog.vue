@@ -16,7 +16,7 @@ const store = useProjectStore()
 const dialogRef = ref<HTMLDialogElement | null>(null)
 let cleanupLightDismiss: (() => void) | null = null
 
-const CURRENT_VERSION = '0.3.1'
+const CURRENT_VERSION = '0.3.2'
 
 watch(
   () => props.open,
