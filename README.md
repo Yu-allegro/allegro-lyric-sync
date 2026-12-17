@@ -1,141 +1,87 @@
 # Allegro Lyric Sync
 
-本地日文歌词声学对齐与四轨精调工作台 — 从原始音视频直接产出可进剪辑软件的成品字幕。
+在 Windows 上为日文歌曲自动打轴。导入音视频和歌词，在波形上试听、调轴，再把日文、罗马音、中文和英文自由组合成字幕。推理在本地完成。
 
-`by Y.M.Z` ([Yu-allegro](https://github.com/Yu-allegro)) · Based on [Everyric2](https://github.com/onpe5679/Everyric2) · `Apache-2.0`
+[下载 Windows 桌面版](https://github.com/Yu-allegro/allegro-lyric-sync/releases/latest) · [更新日志](https://github.com/Yu-allegro/allegro-lyric-sync/releases) · [调轴指南](docs/project-workflow.md)
+
+## 从歌词到字幕
+
+1. **准备歌词**　日文原文每行一句，按实际演唱顺序排列，重复的副歌也要写全。罗马音可自动生成或手动覆盖。中英文译文请分别提供行数对应的 `.txt`，程序不自动翻译。
+2. **自动打轴**　导入 MP4、MKV、WAV 或 M4A 和歌词，首次使用建议选择自动模式。装好 MMS 后，含假名的日文歌词会直接进入完整流程，校准起唱和逐字时间。
+3. **试听微调**　在波形上拖动字幕边缘，或以 50 ms 为单位微调。多选相邻句子可以一键填补空隙。叠唱、特殊读音和长间奏后的第一句值得重点试听。
+4. **保存与导出**　自由选择四轨的组合和顺序，导出 SRT、ASS、逐字高亮 ASS（K-ASS）、LRC 或 JSON。保存为 `.lyric.json` 工程后，改译文、调时间或换格式都无需重新推理，也可打开旧版 `.pjsk.json`。
+
+## 首次配置
+
+桌面版支持应用内更新。**本地打轴仍需 Python 3.10+、FFmpeg 和模型文件**，推荐使用 NVIDIA CUDA 显卡。已有 Everyric2 环境可复用解释器和模型。
+
+打开工作台的环境自检，确认 Python 和 FFmpeg 已识别。自动探测失败时，手动选择 Python 解释器和模型配置文件。可参照 [`.env.example`](.env.example) 创建 `.env`，填入本机路径。FFmpeg 可加入 `PATH` 或通过 `EVERYRIC_AUDIO_FFMPEG_PATH` 指定。
+
+| 使用场景 | 所需模型 | 说明 |
+| --- | --- | --- |
+| 快速预览 `fast` | omniASR-CTC-300M（约 1.2 GB） | 直接对齐原音频，跳过人声分离和 MMS |
+| 完整打轴 `heavy` | 在 omniASR 基础上增加 bs-polarformer-fp16（约 98 MB）和 OWSM CTC v4 1B 含独立环境（约 12.2 GB） | 分离人声、定位行首，再做两遍细化。合成歌声建议选此模式 |
+| 日文演唱校准 | MMS Karaoke（可选） | 在完整流程中结合人声、罗马音和行首锚点修正时间 |
+| 低置信度复核 | Qwen3-ForcedAligner-0.6B（可选，约 1.7 GB） | 需安装 `qwen-asr`，模型不可用时跳过 |
+| 旋律分析 | RMVPE（可选，约 173 MB） | 缺失时回退到 FCPE |
+
+### 启用 MMS 校准（可选）
+
+从 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn) 手动下载以下文件。桌面版把目录建在所选 `.env` 旁，源码版也可放在项目根目录。模型需要 CUDA 和额外显存，遵循 **CC BY-NC-SA 4.0**，仅限非商业使用。
 
 ```text
-输入   mp4 / mkv / wav / m4a + 日文歌词（可选独立罗马音 / 中文 / 英文 .txt）
-管线   人声分离 → 强制对齐 → 两遍细化 → 波形精调与空隙填充
-输出   SRT / ASS / K-ASS (\kf) / LRC / JSON · 四轨自由组合
+.models/mms-karaoke/
+├── config.json
+├── vocab.json
+└── model.safetensors
 ```
 
-不内置机器翻译，只解决时间轴精度与站内精调；译文与实际演唱读音交由独立 `.txt` 与手工校对。
+语言为 `ja` 且歌词含假名时，自动模式会使用已安装的 MMS。纯汉字、纯拉丁字母歌词或未安装权重时，沿用常规流程。也可设置环境变量 `ALLEGRO_MMS_MODEL_DIR` 指定模型目录，或设为 `off` 关闭。显式路径无效时不会再搜索默认目录。
 
----
+<details>
+<summary>如何确认 MMS 生效？</summary>
 
-## 能力
+查看导出 JSON 中的 `meta.routing.mms_karaoke`。值为 `applied` 表示已校准，`fallback` 表示加载或对齐失败、保留原时间轴，字段缺省表示未进入 MMS。没有可对齐字母的行会保留原时间。标有 `mms_interpolated` 的行使用了整行插值，建议人工复核。
 
-- **深度对齐管线**：`bs-polarformer-fp16` 人声分离 → OWSM CTC v4 锚点 → omniASR 两遍音节细化；默认启用 `Qwen3-ForcedAligner-0.6B` 低置信兜底，可选纯 NumPy 字级声谱吸附（`--spectral-snap`）。
-- **站内精调与空隙填充**：波形与字幕轨可视化拖动、Windows 毫秒级试听、`±50ms` 微调与整体偏移；支持列表多选或轨道框选多句，一键填充句间空隙（剪映同款），同时提供整曲阈值填补与 `Ctrl+Z` / `Ctrl+Y` 撤销重做。
-- **四轨与多格式输出**：`日 / 罗 / 中 / 英` 自由裁剪与排序，手工罗马音优先覆盖自动读音；支持 `SRT`、`ASS`、`K-ASS`（`\kf` 走字）、`LRC`、`JSON`。
-- **工程复用**：保存为 `.lyric.json`（兼容 `.pjsk.json`）；二次调轴、改译文或切换格式直接免推理重新导出。
-- **资源隔离**：每次推理运行在独立子进程，结束即归还显存；支持两段式安全停止与 24kHz 音轨指纹缓存。
+</details>
 
----
+## 源码与命令行
 
-## 安装与环境
+在 Python 虚拟环境中安装依赖，保留项目对 `torchaudio<2.9` 的限制。按上文配置好模型后运行自检。
 
-要求：`Python 3.10+` · `ffmpeg`（`PATH` 或 `.env` 中 `EVERYRIC_AUDIO_FFMPEG_PATH`）· 推荐 NVIDIA CUDA GPU（`torchaudio` 锁定 `<2.9`）。
-
-```bash
+```powershell
 git clone https://github.com/Yu-allegro/allegro-lyric-sync.git
 cd allegro-lyric-sync
-pip install -e .
-```
-
-复制 `.env.example` 为 `.env`，指向本地模型目录（已安装 Everyric2 可直接复用原有资产）：
-
-```ini
-HF_HOME=/path/to/models/huggingface
-TORCH_HOME=/path/to/models/torch
-EVERYRIC_AUDIO_SEPARATOR_MODEL_DIR=/path/to/models/separator
-EVERYRIC_MELODY_RMVPE_MODEL_PATH=/path/to/models/rmvpe/rmvpe.pt
-EVERYRIC_ALIGNMENT_OWSM_PYTHON_PATH=/path/to/.venv-owsm/Scripts/python.exe
-```
-
-| 模型资产 | 大致体积 | 缺失影响 |
-|---|---|---|
-| `omniASR-CTC-300M` | ~1.2 GB | 快速路径与两遍细化不可用 |
-| `OWSM CTC v4 1B` + 隔离环境 | ~12.2 GB | 深栈不可用 |
-| `bs-polarformer-fp16` | ~98 MB | 深栈不可用 |
-| `Qwen3-ForcedAligner-0.6B`（可选） | ~1.7 GB | 跳过低置信兜底（需 `qwen-asr`） |
-| `RMVPE`（可选） | ~173 MB | 自动回落 FCPE |
-
-环境自检：
-
-```bash
+python -m pip install -e .
 python -m allegro_lyric_sync.cli doctor
 ```
 
----
+```powershell
+# 完整打轴，导出普通字幕、逐字高亮字幕和可重导出的 JSON
+python -m allegro_lyric_sync.cli run song.mp4 lyrics.txt --zh zh.txt --depth heavy -f srt,kass,json -o out
 
-## 使用
+# 从上一步的 JSON 导出日中双语 ASS，无需重新对齐
+python -m allegro_lyric_sync.cli inspect out/song.json -f ass --tracks 日中
+```
 
-**新版桌面工作台（Tauri 2 + Vue 3，支持免推理毫秒级调轴、内置源码打包与 OTA 自动更新）**：
+<details>
+<summary>开发、测试与打包</summary>
 
-```bash
+- 经典 Tkinter 工作台运行 `python -m allegro_lyric_sync.gui`。轻量启动器使用 `python tools/build_exe.py` 打包，同目录的 `python-path.txt` 首行填写解释器路径。
+- Python 快速测试运行 `python -m pytest -m "not slow"`。另见[内存优化与复测](docs/memory-optimization.md)。
+- Tauri 桌面端需要 Rust、Node.js 和 pnpm。在仓库根目录执行以下命令。
+
+```powershell
 cd desktop
 pnpm install
+pnpm test
 pnpm tauri dev
-# 打包带签名的 Windows 安装包（需 Rust / Node / pnpm）
+# 构建 Windows 安装包
 pnpm tauri build --bundles nsis
 ```
 
-**经典 Tkinter 桌面工作台**：
+</details>
 
-```bash
-python -m allegro_lyric_sync.gui
-```
+## 许可与致谢
 
-可选打包约 10 MB 的 Windows 轻量启动器（`allegro-lyric-sync.exe`，同级放 `python-path.txt` 第一行写解释器路径即可迁移使用）：
-
-```bash
-python tools/build_exe.py
-```
-
-**命令行**：
-
-```bash
-# 完整深栈 + 独立轨道，输出 SRT / ASS / K-ASS
-python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --romaji romaji.txt --zh zh.txt --depth heavy -f srt,ass,kass -o out
-
-# 开启字级声谱吸附并关闭 Qwen3 兜底
-python -m allegro_lyric_sync.cli run "song.mp4" lyrics.txt --spectral-snap --no-qwen-rescue -f kass,json -o out
-
-# 已有对齐 JSON 时直接换轨或换格式重导出（不重新推理）
-python -m allegro_lyric_sync.cli inspect out/song.json -f srt,ass --tracks 日中
-```
-
-**工作台常用快捷键**：`Space` 试听本句 · `[` / `]` 对齐开始/结束到播放指针 · `Shift` / `Ctrl` / `Ctrl+A` 或轨道框选多句后一键「填充选中空隙」 · `Ctrl+Z` / `Ctrl+Y` 撤销重做 · `Ctrl+S` 保存工程 · `Ctrl+O` 打开工程 · `Ctrl+Enter` 开始打轴或重导出 · `Esc` 停止。
-
----
-
-## 实测精度与边界
-
-同曲在 `heavy` 路线上与人工轴盲测对照：
-
-```text
-                      |引擎 − 人工| 中位    命中 ±0.15 秒
-allegro-lyric-sync          0.060 秒          21 / 29 行
-Everyric2 原版              0.060 秒          21 / 29 行
-```
-
-- Vocaloid / 合成音歌曲在 `fast` 路径下偶现虚高置信度，成品建议直接使用 `完整（heavy）`。
-- 歌词需与实际演唱顺序一致；多声部同时唱不同词的段落仍建议在工作台内结合波形微调。
-
----
-
-## 文档、测试与协议
-
-- 详细文档：[工程与调轴工作流](docs/project-workflow.md) · [内存优化说明](docs/memory-optimization.md)
-- 运行单元测试（无需 GPU / 模型）：`pytest -m "not slow"`
-- 开源协议与致谢：本项目基于 [Everyric2](https://github.com/onpe5679/Everyric2)（Apache-2.0）重构；Windows 拖放内置 [TkinterDnD2](https://github.com/Eliav2/tkinterdnd2)（MIT，见 `allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE`）；CMUdict 与各预训练声学模型各自遵循其上游独立协议。
-
-### 日文歌曲的本地 MMS 校准
-
-权重来自 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn)（CC BY-NC-SA 4.0）。仅用于本地非商业场景，程序不下载或分发权重。需要 CUDA 和额外显存。
-
-在项目根目录或桌面版指定的环境文件旁创建 `.models/mms-karaoke/`，放入 `config.json`、`vocab.json` 和 `model.safetensors`。也可以用环境变量指定其他目录。设置 `ALLEGRO_MMS_MODEL_DIR=off` 可关闭。显式指定的路径优先，无效时不再查找其他目录。
-
-```powershell
-$env:ALLEGRO_MMS_MODEL_DIR = 'D:\models\mms-karaoke'
-python -m allegro_lyric_sync.cli run song.mp4 lyrics.txt -f json,srt
-Remove-Item Env:ALLEGRO_MMS_MODEL_DIR
-```
-
-检测到完整权重、语言为 `ja` 且歌词含日文假名时，自动模式直接进入完整流程。显式选择 `fast` 会跳过 MMS。纯汉字、纯拉丁字母歌词和未安装权重的环境沿用原有路由。
-
-程序在 Qwen 之后、声谱吸附之前结合分离人声、罗马音和 OWSM 锚点选择行首。遇到部分汉字多读音时，只有备选读音及后续音与声学输出匹配才调整起点，不改写用户文本。句尾参考末音并受下一行限制。逐字时间通常按比例映射，严重错位或时长塌缩时尝试按 MMS 音拍重新投影，必要时插值。整行按字数插值会标记 `mms_interpolated`，请人工复核。
-
-检查 JSON 的 `meta.routing.mms_karaoke`。成功为 `applied`，加载或对齐失败为 `fallback`，保留原时间轴。未进入 MMS 时该字段缺省。长曲、叠唱和特殊读音仍可能需要手动校对。
+由 [Y.M.Z](https://github.com/Yu-allegro) 基于 [Everyric2](https://github.com/onpe5679/Everyric2) 开发，采用 [Apache-2.0](LICENSE)。Windows 拖放使用 [TkinterDnD2](allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE)（MIT）。CMUdict 和预训练模型遵循各自的上游许可。
