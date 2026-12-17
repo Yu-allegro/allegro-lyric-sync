@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -512,6 +513,7 @@ class LyricSyncPipeline:
 
         return self._finish(
             deep["results"], deep["pron_data"], depth, deep["engine"], audio, lang, routing,
+            mms_anchors=deep.get("mms_anchors"),
             with_melody=with_melody, vocals=sep_result.vocals,
             spectral_snap=spectral_snap,
             qwen_rescue=qwen_rescue,
@@ -557,6 +559,9 @@ class LyricSyncPipeline:
                 "EVERYRIC_ALIGNMENT_OWSM_PYTHON_PATH가 올바른 .venv-owsm를 가리키는지 확인해라."
             )
         results = anchor.align(vocals, lyric_lines, language=lang)
+        mms_anchors = None
+        if depth == _DEPTH_HEAVY and lang == "ja" and os.getenv("ALLEGRO_MMS_MODEL_DIR"):
+            mms_anchors = [round(r.start_time * 1000) for r in results]
         _check_cancel(cancel_check)
 
         # 우세도 활동 곡선 — VAD가 못 가르는 자리를 이 신호가 가른다.
@@ -676,6 +681,7 @@ class LyricSyncPipeline:
             "results": results,
             "pron_data": pron_data,
             "engine": anchor,
+            "mms_anchors": mms_anchors,
             "activity": activity,
             "vad_regions": vad_regions,
         }
@@ -695,6 +701,7 @@ class LyricSyncPipeline:
         spectral_snap: bool = False,
         qwen_rescue: bool = True,
         cancel_check: Callable[[], bool] | None = None,
+        mms_anchors: list[int] | None = None,
     ) -> SyncOutcome:
         """정렬 결과 → 와이어 세그먼트. 원본 worker의 직렬화 꼬리와 같은 모양을 만든다."""
         _check_cancel(cancel_check)
@@ -774,6 +781,24 @@ class LyricSyncPipeline:
                 logger.info("2-pass 逐字投影: %d/%d 行已回填至原文 words", projected, len(segments))
         except Exception:
             logger.warning("2-pass 逐字投影失败，保留原 words 时间轴", exc_info=True)
+
+        if mms_anchors is not None:
+            _check_cancel(cancel_check)
+            try:
+                from allegro_lyric_sync.memory import release_models
+                from allegro_lyric_sync.mms_karaoke import refine
+
+                release_models()
+                segments = refine(
+                    segments, vocals, mms_anchors, Path(os.environ["ALLEGRO_MMS_MODEL_DIR"]),
+                    _ffmpeg_executable(), lambda: _check_cancel(cancel_check),
+                )
+                routing["mms_karaoke"] = "applied"
+            except SyncCancelled:
+                raise
+            except Exception:
+                routing["mms_karaoke"] = "fallback"
+                logger.warning("MMS 对齐失败，保留原时间轴", exc_info=True)
 
         if spectral_snap:
             _check_cancel(cancel_check)
