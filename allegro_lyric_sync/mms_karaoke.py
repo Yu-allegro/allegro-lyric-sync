@@ -317,6 +317,37 @@ def retime(segments, starts, duration, line_spans=None):
     return result
 
 
+def _limit_feature_memory(model, check):
+    """Tile only the local convolutions. Attention still sees the whole song."""
+    import torch
+
+    config = model.config
+    # Group normalization would depend on the entire time axis.
+    if config.feat_extract_norm != "layer":
+        return
+    width = stride = 1
+    for kernel, step in zip(config.conv_kernel, config.conv_stride, strict=True):
+        width += (kernel - 1) * stride
+        stride *= step
+    block = 1000  # 20 seconds at the MMS feature rate of 50 Hz
+    encoder = model.wav2vec2.feature_extractor
+
+    class BlockEncoder(torch.nn.Module):
+        def forward(self, samples):
+            frames = (samples.shape[-1] - width) // stride + 1
+            if frames <= block:
+                return encoder(samples)
+            pieces = []
+            for start in range(0, frames, block):
+                check()
+                # Include the full receptive field of the last frame in each block.
+                end = (min(start + block, frames) - 1) * stride + width
+                pieces.append(encoder(samples[..., start * stride:end].contiguous()))
+            return torch.cat(pieces, dim=-1)
+
+    model.wav2vec2.feature_extractor = BlockEncoder().eval()
+
+
 def _infer(vocals, directory, ffmpeg, check):
     import torch
     from transformers import Wav2Vec2ForCTC
@@ -349,6 +380,7 @@ def _infer(vocals, directory, ffmpeg, check):
         .eval()
         .cuda()
     )
+    _limit_feature_memory(model, check)
     with torch.inference_mode():
         x = torch.tensor((audio - audio.mean()) / np.sqrt(audio.var() + 1e-7), device="cuda")
         logits = model(x[None]).logits.log_softmax(-1).cpu()
