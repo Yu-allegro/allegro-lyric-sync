@@ -116,7 +116,23 @@ export type AlignDepth = 'heavy' | 'auto' | 'fast'
 export type AlignStatus = 'idle' | 'running' | 'stopping'
 export type WorkbenchTab = 'align' | 'edit'
 
+export interface ModelReport {
+  fast: boolean
+  heavy: boolean
+  gpu: string
+  rows: Array<{
+    key: string
+    title: string
+    tier: 'base' | 'heavy' | 'optional'
+    path: string
+    bytes: number
+    ok: boolean
+    detail: string
+  }>
+}
+
 export interface RuntimeInfo {
+  modelPaths: Record<string, string>
   pythonPath: string
   repoRoot: string
   envFileExists: boolean

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -45,11 +46,14 @@ pub struct DesktopSettings {
     pub repo_root_override: String,
     #[serde(default)]
     pub env_file_override: String,
+    #[serde(default)]
+    pub model_paths: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInfo {
+    pub model_paths: BTreeMap<String, String>,
     pub python_path: String,
     pub repo_root: String,
     pub env_file_exists: bool,
@@ -487,6 +491,7 @@ pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -
 
     let ready = python_opt.is_some() && repo_root.is_some() && ffmpeg_ok;
     RuntimeInfo {
+        model_paths: settings.model_paths.clone(),
         python_path: python_opt
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -560,6 +565,79 @@ fn configure_python_command(
     cmd
 }
 
+fn model_env(key: &str) -> Option<&'static str> {
+    match key {
+        "hub" => Some("TRANSFORMERS_CACHE"),
+        "worker" => Some("EVERYRIC_ALIGNMENT_OWSM_PYTHON_PATH"),
+        "separator" => Some("EVERYRIC_AUDIO_SEPARATOR_MODEL_DIR"),
+        "pitch" => Some("EVERYRIC_MELODY_RMVPE_MODEL_PATH"),
+        "qwen" => Some("ALLEGRO_QWEN_ALIGNER_DIR"),
+        "mms" => Some("ALLEGRO_MMS_MODEL_DIR"),
+        _ => None,
+    }
+}
+
+fn apply_models(cmd: &mut Command, settings: &DesktopSettings) {
+    for (key, path) in &settings.model_paths {
+        if let Some(name) = model_env(key) {
+            cmd.env(name, path);
+            if key == "hub" {
+                cmd.env("HF_HOME", path);
+            }
+        }
+    }
+}
+
+pub fn inspect_models(app: &AppHandle, paths: BTreeMap<String, String>, save: bool) -> Result<Value, String> {
+    let mut settings = load_desktop_settings(app);
+    for (key, path) in &paths {
+        if model_env(key).is_none() {
+            return Err("未知模型类型".into());
+        }
+        if settings.model_paths.get(key) == Some(path) { continue; }
+        let p = Path::new(path);
+        let valid = match key.as_str() {
+            "worker" => p.is_file() && p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("python.exe")),
+            "pitch" => p.is_file(),
+            _ => p.is_dir(),
+        };
+        if !p.is_absolute() || !valid {
+            return Err(format!("请检查模型路径：{path}"));
+        }
+    }
+    let previous = settings.model_paths.clone();
+    settings.model_paths = paths;
+    let (root, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
+    let root = root.ok_or("请先在环境体检中配置源码路径")?;
+    let (python, _) = find_python(&settings.python_path_override, Some(&root));
+    let python = python.ok_or("请先在环境体检中选择 Python 解释器")?;
+    let env_file = find_env_file(Some(app), &settings, Some(&root));
+    let mut cmd = configure_python_command(&python, &root, env_file.as_deref());
+    apply_models(&mut cmd, &settings);
+    let output = cmd.args(["-m", "allegro_lyric_sync.runtime_probe"]).output()
+        .map_err(|e| format!("无法启动检测：{e}"))?;
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let line = raw.lines().rev().find_map(|s| s.strip_prefix("@@PROBE@@"))
+        .ok_or_else(|| String::from_utf8_lossy(&output.stderr).lines().last()
+            .unwrap_or("未收到模型检测结果，请检查 Python 环境").to_owned())?;
+    let report: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if save {
+        let rows = report["rows"].as_array().ok_or("无效的模型清单")?;
+        for (key, path) in &settings.model_paths {
+            if previous.get(key) == Some(path) { continue; }
+            let valid = rows.iter().any(|row| {
+                let id = row["key"].as_str().unwrap_or_default();
+                (id == key || (key == "hub" && matches!(id, "omni" | "owsm"))) && row["ok"] == true
+            });
+            if !valid { return Err(format!("所选路径没有通过检测，未保存：{path}")); }
+        }
+        let mut current = load_desktop_settings(app);
+        current.model_paths = settings.model_paths;
+        save_desktop_settings(app, &current)?;
+    }
+    Ok(report)
+}
+
 pub fn run_doctor_sync(app: &AppHandle) -> Result<DoctorResult, String> {
     let settings = load_desktop_settings(app);
     let (repo_opt, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
@@ -570,6 +648,7 @@ pub fn run_doctor_sync(app: &AppHandle) -> Result<DoctorResult, String> {
     let env_file = find_env_file(Some(app), &settings, Some(&repo_root));
 
     let mut cmd = configure_python_command(&python_exe, &repo_root, env_file.as_deref());
+    apply_models(&mut cmd, &settings);
     cmd.args(["-u", "-m", "allegro_lyric_sync.cli", "doctor"]);
     let output = cmd
         .output()
@@ -729,6 +808,8 @@ pub fn start_align_impl(
         .map_err(|e| format!("复制日志句柄失败: {e}"))?;
 
     let mut cmd = configure_python_command(&python_exe, &repo_root, env_file.as_deref());
+    apply_models(&mut cmd, &settings);
+    cmd.env("ALLEGRO_JOB_EVENTS", "1");
     cmd.args([
         "-u",
         "-m",
@@ -779,12 +860,41 @@ pub fn start_align_impl(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+enum WorkerEvent {
+    Stage { key: String, percent: u8, label: String },
+    Gpu { used: u64, total: u64 },
+}
+
+struct Progress {
+    percent: u8,
+    structured: bool,
+}
+
+impl Progress {
+    fn consume(&mut self, text: &str) -> Option<WorkerEvent> {
+        let raw = text.strip_prefix("@@ALS@@")?;
+        let event = serde_json::from_str(raw).ok()?;
+        match &event {
+            WorkerEvent::Stage { key, percent, label } => {
+                if key.is_empty() || label.is_empty() || *percent > 99 { return None; }
+                self.structured = true;
+                self.percent = self.percent.max(*percent);
+            }
+            WorkerEvent::Gpu { used, total } if *total == 0 || used > total => return None,
+            _ => {}
+        }
+        Some(event)
+    }
+}
+
 fn drain_log_updates(
     reader: &mut fs::File,
     offset: &mut u64,
     pending: &mut Vec<u8>,
     app: &AppHandle,
-    highest_pct: &mut u8,
+    progress: &mut Progress,
     current_stage: &mut String,
     started: Instant,
     final_flush: bool,
@@ -808,7 +918,7 @@ fn drain_log_updates(
             emit_log_bytes(
                 line_bytes,
                 app,
-                highest_pct,
+                progress,
                 current_stage,
                 started.elapsed().as_secs(),
             );
@@ -822,7 +932,7 @@ fn drain_log_updates(
         emit_log_bytes(
             pending,
             app,
-            highest_pct,
+            progress,
             current_stage,
             started.elapsed().as_secs(),
         );
@@ -833,7 +943,7 @@ fn drain_log_updates(
 fn emit_log_bytes(
     bytes: &[u8],
     app: &AppHandle,
-    highest_pct: &mut u8,
+    progress: &mut Progress,
     current_stage: &mut String,
     elapsed_sec: u64,
 ) {
@@ -841,24 +951,27 @@ fn emit_log_bytes(
     if text.trim().is_empty() {
         return;
     }
-    let (level, message) = parse_log_line(&text);
-    if !message.is_empty() {
-        let _ = app.emit("align://log", AlignLogEvent { level, message: message.clone() });
-    }
-    if let Some((stage, pct)) = match_stage_hint(&text) {
-        if pct >= *highest_pct {
-            *highest_pct = pct;
-            *current_stage = stage.to_string();
-            let _ = app.emit(
-                "align://progress",
-                AlignProgressEvent {
-                    stage: current_stage.clone(),
-                    percent: *highest_pct,
-                    elapsed_sec,
-                },
-            );
+    match progress.consume(text.trim()) {
+        Some(WorkerEvent::Gpu { used, total }) => {
+            let _ = app.emit("align://gpu", [used, total]);
+            return;
+        }
+        Some(WorkerEvent::Stage { label, .. }) => *current_stage = label,
+        None => {
+            let (level, message) = parse_log_line(&text);
+            if !message.is_empty() {
+                let _ = app.emit("align://log", AlignLogEvent { level, message });
+            }
+            if progress.structured { return; }
+            let Some((stage, pct)) = match_stage_hint(&text) else { return };
+            if pct < progress.percent { return; }
+            progress.percent = pct;
+            *current_stage = stage.to_owned();
         }
     }
+    let _ = app.emit("align://progress", AlignProgressEvent {
+        stage: current_stage.clone(), percent: progress.percent, elapsed_sec,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -878,13 +991,13 @@ fn run_job_monitor(
     aligned_lyrics: String,
 ) {
     let started = Instant::now();
-    let mut highest_pct: u8 = 2;
+    let mut progress = Progress { percent: 2, structured: false };
     let mut current_stage = "启动推理环境".to_string();
     let _ = app.emit(
         "align://progress",
         AlignProgressEvent {
             stage: current_stage.clone(),
-            percent: highest_pct,
+            percent: progress.percent,
             elapsed_sec: 0,
         },
     );
@@ -902,7 +1015,7 @@ fn run_job_monitor(
                 &mut offset,
                 &mut pending,
                 &app,
-                &mut highest_pct,
+                &mut progress,
                 &mut current_stage,
                 started,
                 false,
@@ -921,7 +1034,7 @@ fn run_job_monitor(
                         "align://progress",
                         AlignProgressEvent {
                             stage: current_stage.clone(),
-                            percent: highest_pct,
+                            percent: progress.percent,
                             elapsed_sec: started.elapsed().as_secs(),
                         },
                     );
@@ -938,7 +1051,7 @@ fn run_job_monitor(
             &mut offset,
             &mut pending,
             &app,
-            &mut highest_pct,
+            &mut progress,
             &mut current_stage,
             started,
             true,
@@ -1254,6 +1367,18 @@ mod tests {
         assert_eq!(map_min_depth(""), None);
         assert_eq!(map_min_depth("heavy"), Some("heavy".to_string()));
         assert_eq!(map_min_depth("fast"), Some("fast".to_string()));
+    }
+
+    #[test]
+    fn structured_progress_ignores_bad_events_and_never_rewinds() {
+        let mut p = Progress { percent: 2, structured: false };
+        assert!(p.consume("@@ALS@@bad").is_none());
+        assert!(!p.structured);
+        assert!(p.consume(r#"@@ALS@@{"event":"stage","key":"refine","label":"细化","percent":70}"#).is_some());
+        assert!(p.structured);
+        p.consume(r#"@@ALS@@{"event":"stage","key":"anchor","label":"重试","percent":45}"#);
+        assert_eq!(p.percent, 70);
+        assert!(p.consume(r#"@@ALS@@{"event":"gpu","used":8,"total":7}"#).is_none());
     }
 
     #[test]

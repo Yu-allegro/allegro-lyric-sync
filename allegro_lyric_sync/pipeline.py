@@ -365,6 +365,7 @@ class LyricSyncPipeline:
     def __init__(self, settings: Any | None = None) -> None:
         self._settings = settings
         self.vocal_preview: Path | None = None
+        self.progress: Callable[[str, int, str], None] = lambda *_: None
 
     @property
     def settings(self) -> Any:
@@ -409,6 +410,7 @@ class LyricSyncPipeline:
         if not lines:
             raise ValueError("가사가 비어 있다 — 정렬할 줄이 하나도 없다")
 
+        self.progress("read", 6, "提取音频")
         readable, cleanup = _ensure_readable_audio(
             media_path, Path(self.settings.audio.temp_dir), cancel_check
         )
@@ -476,6 +478,7 @@ class LyricSyncPipeline:
         want_deep = min_depth in (_DEPTH_MEDIUM, _DEPTH_HEAVY) or _use_mms(lang, lyric_lines, min_depth)
         score = None
         if not want_deep:
+            self.progress("preview", 16, "快速对齐")
             logger.info("快速对齐歌词")
             anchor = EngineFactory.get_engine("omniasr", votes)
             if not anchor.is_available():
@@ -514,6 +517,7 @@ class LyricSyncPipeline:
         from allegro_lyric_sync.audio.separator import get_shared_separator
 
         _check_cancel(cancel_check)
+        self.progress("separate", 24, "分离人声")
         logger.info("分离人声")
         sep_result = get_shared_separator(settings.audio).separate(audio, use_gpu=True)
         _check_cancel(cancel_check)
@@ -589,6 +593,7 @@ class LyricSyncPipeline:
         from allegro_lyric_sync.memory import release_models
 
         release_models()
+        self.progress("anchor", 45, "OWSM 锚点对齐")
         logger.info("OWSM 对齐歌词")
         anchor = EngineFactory.get_engine("owsm", settings.alignment)
         if not anchor.is_available():
@@ -616,6 +621,7 @@ class LyricSyncPipeline:
         try:
             from allegro_lyric_sync.alignment.timing_postprocess import TimingPostProcessor
 
+            self.progress("vad", 58, "分析人声区间")
             vad_result = VocalActivityDetector().detect(vocals)
             pp = TimingPostProcessor(settings.segmentation, extend_to_vocal=False).process(
                 results, vad_result, "line"
@@ -663,6 +669,7 @@ class LyricSyncPipeline:
             )
 
         stems_dir: Path | None = None
+        self.progress("refine", 70, "omniASR 细化音节")
         logger.info("细化音节时间")
         try:
             stems_dir, vocals_path = _write_stems_for_two_pass(sep_result, settings.audio.temp_dir)
@@ -776,6 +783,7 @@ class LyricSyncPipeline:
         if qwen_rescue:
             _check_cancel(cancel_check)
             try:
+                self.progress("rescue", 82, "检查低置信行")
                 from allegro_lyric_sync.qwen_rescue import rescue_low_confidence_lines
 
                 rescue_audio = vocals if vocals is not None else audio
@@ -829,6 +837,7 @@ class LyricSyncPipeline:
                 from allegro_lyric_sync.mms_karaoke import refine
 
                 release_models()
+                self.progress("mms", 85, "MMS 日文歌唱时间校准")
                 segments = refine(
                     segments, vocals, mms_anchors, _mms_directory(),
                     _ffmpeg_executable(), lambda: _check_cancel(cancel_check),
@@ -843,6 +852,7 @@ class LyricSyncPipeline:
         if spectral_snap:
             _check_cancel(cancel_check)
             try:
+                self.progress("snap", 88, "字级声谱吸附")
                 from allegro_lyric_sync.audio.spectral_snap import snap_segments_to_spectrum
 
                 snap_audio = vocals if vocals is not None else audio
@@ -877,6 +887,7 @@ class LyricSyncPipeline:
         if with_melody:
             _check_cancel(cancel_check)
             try:
+                self.progress("melody", 94, "分析音高与调性")
                 from allegro_lyric_sync.melody.extractor import MelodyExtractor
 
                 extractor = MelodyExtractor()

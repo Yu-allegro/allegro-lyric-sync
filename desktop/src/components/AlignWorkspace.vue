@@ -31,12 +31,23 @@ import { formatElapsedSeconds } from '../utils/alignValidation'
 import { onGlassPointerLeave, onGlassPointerMove } from '../utils/glassGlare'
 
 const emit = defineEmits<{
+  models: []
   openDoctor: []
   openProject: []
   openRecentProject: [path: string]
 }>()
 
 const store = useProjectStore()
+
+const firstSetup = ref(false)
+try {
+  firstSetup.value = !localStorage.getItem('allegro.setup.dismissed')
+} catch { /* Storage may be unavailable. */ }
+
+function dismissSetup() {
+  firstSetup.value = false
+  try { localStorage.setItem('allegro.setup.dismissed', '1') } catch { /* Session only. */ }
+}
 
 const logsExpanded = ref(false)
 const logScrollRef = ref<HTMLDivElement | null>(null)
@@ -150,7 +161,7 @@ watch(
               class="font-semibold"
               :class="store.runtime?.ready ? 'text-[var(--success)]' : 'text-[var(--warning)]'"
             >
-              {{ store.runtime?.ready ? 'AI 推理环境已就绪' : '需要检查 Python 推理环境' }}
+              {{ store.runtime?.ready ? '基础路径已识别' : '需要检查 Python 推理环境' }}
             </span>
             <span class="ml-2 text-[var(--fg-secondary)] truncate">
               {{
@@ -169,6 +180,20 @@ watch(
         >
           环境体检与路径设置…
         </button>
+        <button type="button" class="preview-control shrink-0" :disabled="isRunning" @click="emit('models')">模型管理与向导</button>
+      </div>
+
+      <div v-if="!isRunning && firstSetup && !store.modelReport" class="flex gap-3 items-center rounded-2xl bg-white/75 px-4 py-3 text-[13px]">
+        <div class="grow">
+          <strong>首次使用</strong>　先检查 Python、显卡与模型，再选择打轴模式。已有工程可直接打开校对。
+        </div>
+        <button class="preview-control shrink-0" @click="emit('models')">开始设置</button>
+        <button class="cursor-pointer" aria-label="隐藏首次设置提示" @click="dismissSetup"><X class="size-4" /></button>
+      </div>
+      <div v-else-if="!isRunning && store.modelReport" class="px-2 text-[13px]" role="status">
+        上次检测 · {{ store.modelReport.gpu || '未检出 CUDA' }} ·
+        {{ !store.modelReport.fast ? '基础资源不完整，请检查模型管理' : store.modelReport.heavy ?
+          '快速与完整模式资源已检测到' : '完整模式缺少资源，建议使用快速预览' }}
       </div>
 
       <!-- 主双栏表单 -->
@@ -616,9 +641,19 @@ watch(
           </div>
         </div>
 
+        <div v-if="store.gpuUsage" class="flex items-center gap-3 text-xs tabular-nums"
+          title="NVIDIA GPU 0 全卡显存，含其他应用及子进程。每秒采样，峰值可能低于瞬时峰值。">
+          <span>GPU 0 · {{ isRunning ? '整卡显存' : '任务末次采样' }}</span>
+          <meter class="w-28" min="0" :max="store.gpuUsage.total" :high="store.gpuUsage.total * 0.9"
+            :optimum="0" :value="store.gpuUsage.used" aria-label="整卡显存占用" />
+          <span :class="{ 'text-rose-700 font-bold': store.gpuUsage.used >= store.gpuUsage.total * 0.9 }">
+            {{ store.gpuUsage.used }} / {{ store.gpuUsage.total }} MiB · 采样峰值 {{ store.gpuUsage.peak }} MiB
+          </span>
+        </div>
         <!-- 进度条 -->
         <div
           v-if="isRunning || store.alignPercent > 0"
+          role="progressbar" aria-label="打轴阶段进度" :aria-valuenow="store.alignPercent"
           class="h-2.5 w-full rounded-full bg-white/55 overflow-hidden border border-white/80 shadow-[inset_0_1px_2px_rgba(43,33,50,0.08)]"
         >
           <div

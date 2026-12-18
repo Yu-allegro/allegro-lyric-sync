@@ -97,6 +97,7 @@ export async function stopAlignCommand(force: boolean): Promise<StopAlignResult>
 }
 
 export async function subscribeAlignEvents(handlers: {
+  onGpu: (payload: [number, number]) => void
   onProgress: (payload: AlignProgressEvent) => void
   onLog: (payload: AlignLogEvent) => void
   onFinished: (payload: AlignFinishedEvent) => void
@@ -110,7 +111,11 @@ export async function subscribeAlignEvents(handlers: {
   const unlistenFinished = await listen<AlignFinishedEvent>('align://finished', (e) => {
     handlers.onFinished(e.payload)
   })
+  const unlistenGpu = await listen<[number, number]>('align://gpu', (event) => {
+    handlers.onGpu(event.payload)
+  })
   return () => {
+    unlistenGpu()
     unlistenProgress()
     unlistenLog()
     unlistenFinished()

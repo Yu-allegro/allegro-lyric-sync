@@ -126,6 +126,17 @@ it('does not enter stopping after the finished event has already arrived', async
   expect(store.alignStage).toBe('已停止')
 })
 
+it('retains the sampled whole-card peak and ignores late or invalid telemetry', () => {
+  const store = useProjectStore()
+  store.alignStatus = 'running'
+  store.recordGpu([3400, 8188])
+  store.recordGpu([2200, 8188])
+  store.recordGpu([9000, 8188])
+  store.alignStatus = 'idle'
+  store.recordGpu([6000, 8188])
+  expect(store.gpuUsage).toEqual({ used: 2200, total: 8188, peak: 3400 })
+})
+
 it('bounds playback shortcuts and validates persisted settings', () => {
   expect(changeRate(0.5, -1)).toBe(0.5)
   expect(changeRate(1.25, 1)).toBe(1.25)

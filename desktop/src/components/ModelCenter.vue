@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
+import { CheckCircle2, FolderOpen, X } from 'lucide-vue-next'
+import type { ModelReport } from '../types/project'
+import { useProjectStore } from '../stores/project'
+
+const emit = defineEmits<{ doctor: [] }>()
+const store = useProjectStore()
+const dialog = ref<HTMLDialogElement>()
+const busy = ref(false)
+const paths = ref<Record<string, string>>({})
+const result = ref<ModelReport | null>(null)
+const message = ref('')
+const error = ref('')
+const tiers = { base: '快速预览必需', heavy: '完整打轴额外需要', optional: '可选增强' }
+const locations = [
+  ['hub', 'Hugging Face 缓存', '选 hub 目录，内含 models--facebook--omniASR-CTC-300M 或 models--espnet--owsm_ctc_v4_1B'],
+  ['separator', 'BS-PolarFormer', '包含权重、配置和 MSST 源码的目录'],
+  ['worker', 'OWSM 解释器', '选择独立环境的 python.exe'],
+  ['pitch', 'RMVPE', '选择 rmvpe.pt 权重文件'],
+  ['qwen', 'Qwen3 ForcedAligner', '包含 config.json 和 safetensors 权重的目录'],
+  ['mms', 'MMS Karaoke', 'CC BY-NC-SA 4.0 · 仅限非商业使用，选择包含模型与词表的目录'],
+] as const
+const changed = computed(() => locations.some(([key]) => paths.value[key] !== store.runtime?.modelPaths?.[key]))
+const ready = computed(() => store.runtime?.ready && result.value?.fast && !changed.value)
+
+function show() {
+  if (busy.value) return
+  paths.value = { ...store.runtime?.modelPaths }
+  result.value = store.modelReport
+  message.value = error.value = ''
+  dialog.value?.showModal()
+}
+defineExpose({ show })
+
+function doctor() {
+  dialog.value?.close()
+  emit('doctor')
+}
+
+function setPath(key: string, path?: string) {
+  if (path) paths.value[key] = path
+  else delete paths.value[key]
+  result.value = null
+  message.value = error.value = ''
+}
+
+async function choose(key: string, title: string) {
+  try {
+    const path = await open({
+      title: '关联本地资源 · ' + title,
+      directory: !['worker', 'pitch'].includes(key),
+      multiple: false,
+    })
+    if (typeof path === 'string') setPath(key, path)
+  } catch (err) {
+    error.value = String(err)
+  }
+}
+
+async function inspect(save: boolean) {
+  if (busy.value || store.alignStatus !== 'idle') return
+  busy.value = true
+  result.value = null
+  message.value = error.value = ''
+  try {
+    const report = await invoke<ModelReport>('inspect_models', { paths: { ...paths.value }, save })
+    result.value = report
+    if (save) {
+      await store.loadRuntime()
+      message.value = '已保存到桌面设置，下次打轴生效。'
+    }
+    if (!changed.value) store.modelReport = report
+  } catch (err) {
+    error.value = String(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+function finish() {
+  if (!ready.value) return
+  store.alignForm.depth = result.value?.heavy ? 'heavy' : 'fast'
+  dialog.value?.close()
+  store.setStatus('已应用推荐模式，请选择音视频和歌词。', 'success')
+}
+</script>
+
+<template>
+  <dialog ref="dialog" aria-labelledby="models-title" class="app-dialog models"
+    @cancel="busy && $event.preventDefault()">
+    <header class="flex items-center justify-between px-6 pt-5 pb-3">
+      <h1 id="models-title" class="text-lg font-bold">模型管理与首次设置</h1>
+      <button aria-label="关闭" :disabled="busy" @click="dialog?.close()"><X class="size-5" /></button>
+    </header>
+    <article class="px-6 pb-3 overflow-y-auto text-[13px]">
+      <div class="row">
+        <div><h2>01　连接运行环境</h2>
+          <p>{{ store.runtime?.pythonPath || '请先选择 Python 解释器' }}</p>
+          <p>{{ store.runtime?.ffmpegPath || '需要安装 FFmpeg 并添加到 PATH' }}</p>
+        </div>
+        <button class="preview-control" :disabled="busy" @click="doctor">环境设置</button>
+      </div>
+      <h2 class="mt-4">02　检查本地资源</h2>
+      <p>默认沿用已有环境。检测会运行所选解释器并检查依赖与文件，不加载模型权重。只关联可信的软件和模型。</p>
+      <details class="my-3 rounded-2xl bg-white/65 px-4 py-3">
+        <summary class="font-semibold cursor-pointer">关联已有模型或恢复默认路径 · {{ Object.keys(paths).length }} 项自定义</summary>
+        <div v-for="[key, title, help] in locations" :key="key" class="row">
+          <div class="min-w-0">
+            <strong>{{ title }}</strong><p>{{ help }}</p>
+            <p v-if="paths[key]" class="font-mono">{{ paths[key] }}</p>
+          </div>
+          <button v-if="paths[key]" class="preview-control" :disabled="busy" @click="setPath(key)">恢复默认</button>
+          <button class="preview-control" :disabled="busy" :aria-label="'选择' + title" @click="choose(key, title)">
+            <FolderOpen class="inline size-4" /> 选择
+          </button>
+        </div>
+      </details>
+      <div class="flex gap-2 items-center flex-wrap">
+        <button class="preview-control" :disabled="busy || !store.runtime?.pythonPath" @click="inspect(false)">
+          {{ busy ? '正在检查，请稍候…' : '检测环境与模型' }}
+        </button>
+        <button v-if="changed" class="preview-control" :disabled="busy" @click="inspect(true)">验证并保存路径</button>
+        <span v-if="changed">尚未保存</span>
+      </div>
+      <p class="my-2" role="status">{{ message }}</p>
+      <div v-if="error" class="text-rose-800 break-all" role="alert">{{ error }}</div>
+      <template v-if="result">
+        <section v-for="(name, tier) in tiers" :key="tier">
+          <h3 v-if="result.rows.some(row => row.tier === tier)" class="mt-4 text-[var(--accent)] font-bold">{{ name }}</h3>
+          <div v-for="row in result.rows.filter(r => r.tier === tier)" :key="row.key" class="row">
+            <div class="min-w-0">
+              <strong>{{ row.title }}</strong>
+              <p v-if="row.path" class="font-mono">{{ row.path }}</p>
+              <p v-if="row.detail">{{ row.detail }}</p>
+            </div>
+            <span v-if="row.bytes" class="whitespace-nowrap text-xs">{{ (row.bytes / 1048576).toFixed(1) }} MiB</span>
+            <span class="whitespace-nowrap" :class="row.ok ? 'text-emerald-800' : 'text-amber-800'">
+              <CheckCircle2 v-if="row.ok" class="inline size-4" />
+              {{ row.ok ? '已检测' : tier === 'optional' ? '可跳过' : '需处理' }}
+            </span>
+          </div>
+        </section>
+      </template>
+    </article>
+    <footer class="row px-6 bg-white/60">
+      <div><h2>03　选择打轴模式</h2>
+        <p>{{ !result ? '检测后可应用推荐模式' : !result.fast || !store.runtime?.ready ? '请先补齐基础环境' :
+          result.heavy ? '完整模式所需资源已检测到' : '建议先使用快速预览' }}</p>
+      </div>
+      <button class="preview-control" :disabled="!ready || busy" @click="finish">
+        {{ ready ? (result?.heavy ? '使用完整模式' : '使用快速预览') : '应用推荐模式' }}
+      </button>
+    </footer>
+  </dialog>
+</template>
+
+<style scoped>
+dialog.models { max-width: min(730px, calc(100vw - 32px)); }
+article { max-height: 61vh; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 12px; border-bottom: 1px solid var(--border); }
+.row > div { flex: 1; min-width: 0; }
+h2 { font-size: 14px; font-weight: 700; }
+p { overflow-wrap: anywhere; color: var(--fg-secondary); font-size: 12px; margin-top: 4px; }
+button { white-space: nowrap; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+footer button:enabled { background: var(--accent); color: white; }
+</style>

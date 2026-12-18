@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -128,9 +129,18 @@ def _run_job(work: Path) -> int:
         pipeline = LyricSyncPipeline()
         if request.pop('vocal_preview', False):
             pipeline.vocal_preview = work / 'vocals.wav'
-        outcome = pipeline.sync_file(
-            **request, cancel_check=(work/'cancel').exists,
-        )
+        desktop = os.environ.get('ALLEGRO_JOB_EVENTS') == '1'
+        if desktop:
+            from allegro_lyric_sync.telemetry import monitor, stage
+
+            pipeline.progress = stage
+            stage("start", 3, "载入对齐环境")
+        with monitor() if desktop else nullcontext():
+            outcome = pipeline.sync_file(
+                **request, cancel_check=(work/'cancel').exists,
+            )
+        if desktop:
+            stage("result", 98, "整理时间轴")
         result = dict(status='ok', outcome=asdict(outcome))
         code = 0
     except SyncCancelled:

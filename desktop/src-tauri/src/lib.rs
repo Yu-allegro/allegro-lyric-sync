@@ -91,6 +91,15 @@ fn save_runtime_settings(
 }
 
 #[tauri::command]
+async fn inspect_models(
+    app: AppHandle,
+    paths: std::collections::BTreeMap<String, String>,
+    save: bool,
+) -> Result<serde_json::Value, String> {
+    tokio_free_spawn(move || python_runner::inspect_models(&app, paths, save)).await
+}
+
+#[tauri::command]
 async fn run_doctor(app: AppHandle) -> Result<DoctorResult, String> {
     tokio_free_spawn(move || python_runner::run_doctor_sync(&app)).await
 }
@@ -186,6 +195,7 @@ pub fn run() {
             detect_runtime,
             save_runtime_settings,
             run_doctor,
+            inspect_models,
             preview_lyrics_file,
             start_align,
             stop_align,

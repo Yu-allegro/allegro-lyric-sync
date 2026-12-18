@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ask } from '@tauri-apps/plugin-dialog'
+import ModelCenter from './components/ModelCenter.vue'
 import AboutDialog from './components/AboutDialog.vue'
 import { changeRate } from './utils/playback'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -34,6 +35,7 @@ const showGapFill = ref(false)
 const showShift = ref(false)
 const showExport = ref(false)
 const showDoctor = ref(false)
+const models = ref<InstanceType<typeof ModelCenter> | null>(null)
 const about = ref<InstanceType<typeof AboutDialog> | null>(null)
 const showUpdate = ref(false)
 const isDragOver = ref(false)
@@ -326,6 +328,7 @@ onMounted(async () => {
 
   try {
     unlistenAlign = await subscribeAlignEvents({
+      onGpu: store.recordGpu,
       onProgress: (p) => {
         store.alignStage = p.stage
         store.alignPercent = p.percent
@@ -378,6 +381,7 @@ onBeforeUnmount(() => {
   <div class="h-screen w-screen flex flex-col bg-transparent text-[var(--fg)] overflow-hidden relative">
     <LiquidGlassDefs v-if="!store.lightMode" />
 
+    <ModelCenter ref="models" @doctor="showDoctor = true" />
     <AboutDialog ref="about" />
     <TopToolbar
       @open-about="about?.show()"
@@ -389,6 +393,7 @@ onBeforeUnmount(() => {
 
     <AlignWorkspace
       v-if="store.activeTab === 'align'"
+      @models="models?.show()"
       @open-doctor="showDoctor = true"
       @open-project="requestOpenProject()"
       @open-recent-project="(p) => requestOpenProject(p)"

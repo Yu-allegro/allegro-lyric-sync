@@ -35,6 +35,7 @@ import type {
   ExportFormatKey,
   LyricProject,
   RuntimeInfo,
+  ModelReport,
   Segment,
   WaveformPayload,
   WorkbenchTab,
@@ -172,6 +173,12 @@ export const useProjectStore = defineStore('project', () => {
   })
   const recentProjects = ref<RecentProjectItem[]>(loadRecentProjects())
   const alignStatus = ref<AlignStatus>('idle')
+  const modelReport = ref<ModelReport | null>(null)
+  const gpuUsage = ref<{ used: number; total: number; peak: number } | null>(null)
+  function recordGpu([used, total]: [number, number]) {
+    if (alignStatus.value === 'idle' || used < 0 || used > total || total <= 0) return
+    gpuUsage.value = { used, total, peak: Math.max(gpuUsage.value?.peak ?? 0, used) }
+  }
   const alignStage = ref('')
   const alignPercent = ref(0)
   const alignElapsedSec = ref(0)
@@ -870,6 +877,7 @@ export const useProjectStore = defineStore('project', () => {
   async function updateRuntimeOverrides(pythonPath: string, envFilePath?: string) {
     const next = await saveRuntimeSettingsCommand(pythonPath, envFilePath)
     runtime.value = next
+    modelReport.value = null
     return next
   }
 
@@ -1041,6 +1049,7 @@ export const useProjectStore = defineStore('project', () => {
     alignError.value = ''
     lastExportedFiles.value = []
     alignLogs.value = []
+    gpuUsage.value = null
     alignStage.value = '正在启动推理进程'
     alignPercent.value = 1
     alignElapsedSec.value = 0
@@ -1178,6 +1187,7 @@ export const useProjectStore = defineStore('project', () => {
     runtime,
     alignForm,
     alignStatus,
+    modelReport, gpuUsage, recordGpu,
     alignStage,
     alignPercent,
     alignElapsedSec,
