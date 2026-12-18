@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { ask } from '@tauri-apps/plugin-dialog'
+import AboutDialog from './components/AboutDialog.vue'
+import { changeRate } from './utils/playback'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { subscribeAlignEvents, subscribeDragDrop } from './api/bridge'
 import AlignWorkspace from './components/AlignWorkspace.vue'
 import DoctorDialog from './components/DoctorDialog.vue'
@@ -30,12 +34,15 @@ const showGapFill = ref(false)
 const showShift = ref(false)
 const showExport = ref(false)
 const showDoctor = ref(false)
+const about = ref<InstanceType<typeof AboutDialog> | null>(null)
 const showUpdate = ref(false)
 const isDragOver = ref(false)
 
 const unsavedDialogRef = ref<HTMLDialogElement | null>(null)
 const trackDropDialogRef = ref<HTMLDialogElement | null>(null)
-const pendingOpenMode = ref<{ type: 'dialog' } | { type: 'path'; path: string } | null>(null)
+let unlistenClose: (() => void) | undefined
+let closeAfterStop = false
+let closing = false
 const pendingTextQueue = ref<string[]>([])
 let cleanupUnsavedDismiss: (() => void) | null = null
 let cleanupTrackDropDismiss: (() => void) | null = null
@@ -55,11 +62,7 @@ async function requestOpenProject(path?: string) {
     store.setStatus('打轴任务正在运行，请等待完成或停止后再打开其他工程', 'warning')
     return
   }
-  if (store.project && store.dirty) {
-    pendingOpenMode.value = path ? { type: 'path', path } : { type: 'dialog' }
-    unsavedDialogRef.value?.showModal()
-    return
-  }
+  if (!await store.guardProject('打开其他工程')) return
   if (path) {
     try {
       await store.openProjectFromPath(path)
@@ -71,23 +74,44 @@ async function requestOpenProject(path?: string) {
   }
 }
 
-async function resolveUnsaved(action: 'save' | 'discard' | 'cancel') {
-  const mode = pendingOpenMode.value
-  pendingOpenMode.value = null
-  unsavedDialogRef.value?.close('')
-  if (action === 'cancel' || !mode) return
-  if (action === 'save') {
-    const ok = await store.saveProject()
-    if (!ok) return
-  }
-  if (mode.type === 'path') {
-    try {
-      await store.openProjectFromPath(mode.path)
-    } catch (err) {
-      store.setStatus(err instanceof Error ? err.message : String(err), 'error')
+watch(() => store.pendingAction, action => {
+  const dialog = unsavedDialogRef.value
+  if (!dialog) return
+  if (action && !dialog.open) dialog.showModal()
+  if (!action && dialog.open) dialog.close()
+})
+
+function currentTask() {
+  return store.alignStatus
+}
+
+async function requestClose() {
+  if (closing || store.guarding || store.downloadingUpdate) return
+  closing = true
+  try {
+    if (store.alignStatus !== 'idle') {
+      if (store.alignStatus === 'stopping') {
+        closeAfterStop = true
+        return
+      }
+      if (!await ask('打轴仍在进行，是否安全停止后关闭？', {
+        title: '关闭工作台', okLabel: '停止并关闭', cancelLabel: '继续打轴',
+      })) return
+      if (currentTask() === 'running') {
+        closeAfterStop = true
+        await store.requestStopAlignment()
+        if (currentTask() === 'running') closeAfterStop = false
+        if (currentTask() !== 'idle') return
+      }
     }
-  } else {
-    await store.openProjectDialog()
+    closeAfterStop = false
+    if (!await store.guardProject('关闭工作台')) return
+    await store.discardForExit()
+    await getCurrentWindow().destroy()
+  } catch (err) {
+    store.setStatus(String(err), 'error')
+  } finally {
+    closing = false
   }
 }
 
@@ -98,6 +122,8 @@ function isEditableTarget(el: EventTarget | null): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || store.guarding || store.downloadingUpdate ||
+      document.querySelector('dialog[open]')) return
   const mod = e.ctrlKey || e.metaKey
   const key = e.key.toLowerCase()
 
@@ -112,7 +138,7 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
 
-  if (e.key === 'Escape' && store.alignStatus !== 'idle') {
+  if (e.key === 'Escape' && !e.repeat && !isEditableTarget(e.target) && store.alignStatus !== 'idle') {
     e.preventDefault()
     void store.requestStopAlignment()
     return
@@ -141,6 +167,13 @@ function onKeyDown(e: KeyboardEvent) {
 
   if (isEditableTarget(e.target)) return
 
+  if (!mod && !e.altKey && !e.shiftKey && ['l', ',', '.'].includes(key)) {
+    e.preventDefault()
+    if (key === 'l') {
+      if (!e.repeat) store.loopActiveLine = !store.loopActiveLine
+    } else store.playbackRate = changeRate(store.playbackRate, key === ',' ? -1 : 1)
+    return
+  }
   if (e.code === 'Space') {
     e.preventDefault()
     if (store.isPlaying) store.stopAudio()
@@ -195,7 +228,7 @@ async function resolveTrackDrop(kind: TrackDropKind | 'skip') {
 }
 
 async function handleDroppedPaths(paths: string[], position?: { x: number; y: number }) {
-  if (!paths.length) return
+  if (!paths.length || store.guarding || store.downloadingUpdate || document.querySelector('dialog[open]')) return
   for (const dropped of paths) {
     if (isProjectFile(dropped)) {
       await requestOpenProject(dropped)
@@ -263,7 +296,19 @@ async function handleDroppedPaths(paths: string[], position?: { x: number; y: nu
   store.setStatus('请拖入工程文件（.lyric.json / .pjsk.json）、音视频或 .txt 歌词文件', 'warning')
 }
 
+watch(() => store.lightMode, light => document.body.classList.toggle('perf-mode', light), { immediate: true })
+
 onMounted(async () => {
+  try {
+    unlistenClose = await getCurrentWindow().onCloseRequested(event => {
+      event.preventDefault()
+      void requestClose()
+    })
+  } catch {
+    store.setStatus('当前环境不支持窗口关闭保护，请手动保存工程', 'warning')
+  }
+  void store.recoverUnnamed()
+  window.addEventListener('pagehide', store.flushDraft)
   window.addEventListener('keydown', onKeyDown)
   if (unsavedDialogRef.value) {
     cleanupUnsavedDismiss = attachDialogLightDismiss(unsavedDialogRef.value)
@@ -291,6 +336,7 @@ onMounted(async () => {
       },
       onFinished: (res) => {
         store.handleAlignFinished(res)
+        if (closeAfterStop) void requestClose()
       },
     })
   } catch {
@@ -317,8 +363,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', store.flushDraft)
   window.removeEventListener('keydown', onKeyDown)
   if (updateTimerId !== null) window.clearTimeout(updateTimerId)
+  unlistenClose?.()
   cleanupUnsavedDismiss?.()
   cleanupTrackDropDismiss?.()
   unlistenDragDrop?.()
@@ -328,9 +376,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="h-screen w-screen flex flex-col bg-transparent text-[var(--fg)] overflow-hidden relative">
-    <LiquidGlassDefs />
+    <LiquidGlassDefs v-if="!store.lightMode" />
 
+    <AboutDialog ref="about" />
     <TopToolbar
+      @open-about="about?.show()"
       @open-project="requestOpenProject()"
       @open-export="showExport = true"
       @open-doctor="showDoctor = true"
@@ -352,6 +402,10 @@ onBeforeUnmount(() => {
     />
 
     <main v-else class="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3 overflow-hidden">
+      <div v-if="store.reuseError && store.project.outcome" role="alert"
+        class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
+        {{ store.reuseError }}。当前时间轴已失效，重新打轴前无法导出。
+      </div>
       <WaveformTimeline
         @open-gap-fill="showGapFill = true"
         @open-shift="showShift = true"
@@ -498,7 +552,7 @@ onBeforeUnmount(() => {
       class="app-dialog"
       closedby="any"
       aria-labelledby="unsaved-title"
-      @close="unsavedDialogRef && (unsavedDialogRef.returnValue = '')"
+      @close="store.resolveUnsaved('cancel')"
     >
       <div class="p-6 space-y-4">
         <div>
@@ -506,29 +560,29 @@ onBeforeUnmount(() => {
             当前工程有未保存的修改
           </h1>
           <p class="mt-1 text-[13px] text-[var(--fg-secondary)]">
-            打开新工程前，要保存当前对「{{ store.projectName }}」的时间轴与译文修改吗？
+            {{ store.pendingAction }}前，要保存当前对「{{ store.projectName }}」的时间轴与译文修改吗？
           </p>
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer"
-            @click="resolveUnsaved('discard')"
+            @click="store.resolveUnsaved('discard')"
           >
-            不保存直接打开
+            不保存，继续
           </button>
           <button
             type="button"
             autofocus
             class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
-            @click="resolveUnsaved('cancel')"
+            @click="store.resolveUnsaved('cancel')"
           >
             取消
           </button>
           <button
             type="button"
             class="btn-tactile btn-primary-glass rounded-full px-4.5 py-1.5 text-[13px] font-semibold cursor-pointer"
-            @click="resolveUnsaved('save')"
+            @click="store.resolveUnsaved('save')"
           >
             保存并打开
           </button>

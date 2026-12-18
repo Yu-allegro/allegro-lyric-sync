@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { useProjectStore } from '../stores/project'
 import { attachDialogLightDismiss } from '../utils/dialogFallback'
-import { formatMsTs } from '../utils/timing'
+import { formatMsTs, shiftSegments } from '../utils/timing'
 
 const props = defineProps<{
   open: boolean
@@ -68,8 +68,11 @@ const targetRangeSummary = computed(() => {
     last = sorted[sorted.length - 1]
   }
   const deltaSec = (Number(deltaMs.value) || 0) / 1000
-  const nextStart = Math.max(0, segs[first].start + deltaSec)
-  const nextEnd = Math.max(0, segs[last].end + deltaSec)
+  const shifted = shiftSegments(segs, deltaSec, {
+    startIndex: first, indices: scope.value === 'selected' ? store.selectedIndices : null,
+  })
+  const nextStart = shifted[first].start
+  const nextEnd = shifted[last].end
   return `第 ${first + 1} 句开始 ${formatMsTs(segs[first].start)} → ${formatMsTs(nextStart)}；末句结束 ${formatMsTs(segs[last].end)} → ${formatMsTs(nextEnd)}`
 })
 

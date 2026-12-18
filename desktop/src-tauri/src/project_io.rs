@@ -81,6 +81,7 @@ pub struct LyricProject {
     pub outdir: String,
     pub open_when_done: bool,
     pub outcome: Option<SyncOutcome>,
+    #[serde(deserialize_with = "read_identity")]
     pub aligned_media: Value,
     pub aligned_lyrics: String,
 }
@@ -131,7 +132,7 @@ impl CaptionBlock {
                 _ => continue,
             };
             if !val.is_empty() {
-                out.push(val.clone());
+                out.push(single_line(val));
             }
         }
         out
@@ -190,6 +191,29 @@ pub fn resolve_clean_path(raw: &str) -> PathBuf {
                 expanded
             }
         }
+    }
+}
+
+// Nanosecond timestamps exceed JavaScript's safe integer range. Only IPC uses strings.
+pub fn web_identity(mut identity: Value) -> Value {
+    if let Some(ns) = identity.get("mtime_ns").and_then(Value::as_u64) {
+        identity["mtime_ns"] = Value::String(ns.to_string());
+    }
+    identity
+}
+
+fn read_identity<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+    let mut identity = Value::deserialize(d)?;
+    if let Some(ns) = identity.get("mtime_ns").and_then(Value::as_str) {
+        identity["mtime_ns"] = Value::from(ns.parse::<u64>().map_err(serde::de::Error::custom)?);
+    }
+    Ok(identity)
+}
+
+impl LyricProject {
+    pub fn into_web(mut self) -> Self {
+        self.aligned_media = web_identity(self.aligned_media);
+        self
     }
 }
 
@@ -499,6 +523,15 @@ fn format_ext(fmt: &str) -> Option<&'static str> {
     }
 }
 
+fn has_break(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains(['\n', '\r']),
+        Value::Array(items) => items.iter().any(has_break),
+        Value::Object(fields) => fields.values().any(has_break),
+        _ => false,
+    }
+}
+
 pub fn validate_project(project: &LyricProject) -> Result<(), String> {
     if project
         .texts
@@ -537,6 +570,11 @@ pub fn validate_project(project: &LyricProject) -> Result<(), String> {
         let mut seg_texts = Vec::with_capacity(outcome.segments.len());
         for seg in &outcome.segments {
             let obj = seg.as_object().ok_or_else(|| "时间轴格式无效".to_string())?;
+            if ["text", "pron", "words", "pron_segments", "pron_segs"]
+                .iter().any(|key| obj.get(*key).is_some_and(has_break))
+            {
+                return Err("时间轴文本不能包含换行符".to_string());
+            }
             let text = obj
                 .get("text")
                 .and_then(|v| v.as_str())
@@ -764,14 +802,16 @@ pub fn ass_ts(t: f64) -> String {
 }
 
 pub fn lrc_ts(t: f64) -> String {
-    let t = t.max(0.0);
-    let m = (t / 60.0).floor() as i64;
-    let s = t - (m as f64) * 60.0;
-    format!("[{m:02}:{s:05.2}]")
+    let cs = (t.max(0.0) * 100.0).round_ties_even() as u64;
+    format!("[{:02}:{:02}.{:02}]", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+fn single_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 fn ass_escape(text: &str) -> String {
-    text.replace('{', "(").replace('}', ")")
+    single_line(text).replace('{', "(").replace('}', ")")
 }
 
 pub fn to_srt(blocks: &[CaptionBlock], want: &[String]) -> String {
@@ -1119,6 +1159,18 @@ pub fn export_project(project: &LyricProject) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reliable_subtitles_and_identity() {
+        assert_eq!(lrc_ts(59.999), "[01:00.00]");
+        assert_eq!(lrc_ts(3599.999), "[60:00.00]");
+        assert_eq!(ass_escape("A\r\nB\nC"), "A B C");
+        assert!(has_break(&serde_json::json!({"ja": [{"word": "a\rb"}]})));
+        let id = serde_json::json!({"mtime_ns": 1765432100123456700_u64});
+        let wire = web_identity(id.clone());
+        assert!(wire["mtime_ns"].is_string());
+        assert_eq!(read_identity(wire).unwrap(), id);
+    }
 
     #[test]
     fn lyric_digest_matches_sample_project() {

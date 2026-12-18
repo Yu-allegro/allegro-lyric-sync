@@ -21,6 +21,7 @@ pub struct WaveformPayload {
     pub duration: f64,
     pub bin_sec: f64,
     pub peaks: Vec<f32>,
+    pub vocals: Option<Box<WaveformPayload>>,
 }
 
 fn read_ffmpeg_from_env_file(env_file: &Path) -> Option<String> {
@@ -195,10 +196,50 @@ pub fn compute_waveform_peaks(wav_path: &Path, bin_sec: f64) -> Result<WaveformP
         duration,
         bin_sec,
         peaks,
+        vocals: None,
     })
 }
 
+fn vocal_path(source: &Path, cache: &Path) -> PathBuf {
+    preview_cache_wav_path(source, &cache.join("vocals-v1"))
+}
+
+pub fn cache_vocals(source: &Path, preview: &Path, cache: &Path) -> std::io::Result<()> {
+    let path = vocal_path(source, cache);
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let mut tmp = NamedTempFile::new_in(dir)?;
+    std::io::copy(&mut fs::File::open(preview)?, &mut tmp)?;
+    tmp.persist(&path)?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)?.flatten() {
+        if entry.path() != path && entry.path().extension().is_some_and(|ext| ext == "wav") {
+            if let Ok(meta) = entry.metadata() {
+                files.push((meta.modified().unwrap_or(UNIX_EPOCH), entry.path()));
+            }
+        }
+    }
+    files.sort_unstable();
+    let expired = files.len().saturating_sub(19);
+    for (_, old) in files.into_iter().take(expired) {
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
 pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path) -> Result<WaveformPayload, String> {
+    let mut mix = prepare_mix(media_path, cache_dir)?;
+    let path = vocal_path(&resolve_clean_path(media_path), cache_dir);
+    if path.is_file() {
+        mix.vocals = compute_waveform_peaks(&path, mix.bin_sec)
+            .ok()
+            .filter(|track| (track.duration - mix.duration).abs() < 0.1)
+            .map(Box::new);
+    }
+    Ok(mix)
+}
+
+fn prepare_mix(media_path: &str, cache_dir: &Path) -> Result<WaveformPayload, String> {
     let source = resolve_clean_path(media_path);
     if !source.is_file() {
         return Err(format!("找不到音频或视频文件: {}", source.display()));
@@ -266,4 +307,30 @@ pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path) -> Result<Wavef
         .map_err(|e| format!("保存波形缓存失败: {}", e.error))?;
 
     compute_waveform_peaks(&cached, bin_sec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vocal_cache_tracks_media_and_limits_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let source = cache.join("song.wav");
+        let wav = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0@";
+        fs::write(&source, wav).unwrap();
+        let media = source.to_str().unwrap();
+        assert!(prepare_preview_audio(media, cache).unwrap().vocals.is_none());
+        cache_vocals(&resolve_clean_path(media), &source, cache).unwrap();
+        let track = prepare_preview_audio(media, cache).unwrap().vocals.unwrap();
+        assert_eq!(track.peaks, vec![0.5]);
+        fs::write(&source, [wav.as_slice(), &[0, 0]].concat()).unwrap();
+        assert!(prepare_preview_audio(media, cache).unwrap().vocals.is_none());
+        for n in 0..22 {
+            cache_vocals(&cache.join(format!("song{n}.wav")), &source, cache).unwrap();
+        }
+        let dir = vocal_path(&source, cache);
+        assert_eq!(fs::read_dir(dir.parent().unwrap()).unwrap().count(), 20);
+    }
 }

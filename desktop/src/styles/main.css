@@ -562,3 +562,39 @@ dialog.app-dialog[open]::backdrop {
     animation: none;
   }
 }
+
+.wave-panel.studio-card {
+  isolation: isolate;
+  background: #fffafb;
+  backdrop-filter: none;
+}
+
+.preview-control {
+  background: #fff;
+  border: 1px solid #efd6e1;
+  border-radius: 999px;
+  padding: 5px 10px;
+  color: #70465a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preview-control:hover,
+.preview-control[aria-pressed="true"] {
+  color: #923053;
+  background: #ffe2ec;
+  border-color: #e490ad;
+}
+
+body.perf-mode *,
+body.perf-mode *::before,
+body.perf-mode *::after,
+body.perf-mode dialog::backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.perf-mode :is(.studio-card, dialog, .lg-well) {
+  background-color: #fffafb;
+}

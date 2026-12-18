@@ -134,6 +134,16 @@ def save_project(project: LyricProject, target: Path) -> None:
         stage.unlink(missing_ok=True)
 
 
+def _contains_line_break(value: object) -> bool:
+    if isinstance(value, str):
+        return '\n' in value or '\r' in value
+    if isinstance(value, dict):
+        return any(_contains_line_break(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_contains_line_break(v) for v in value)
+    return False
+
+
 def _decode_project(payload: Any) -> LyricProject:
     if not isinstance(payload, dict) or payload.get('kind') not in ('allegro-lyric-project', 'pjsk-lyric-project'):
         raise ValueError('这不是歌词打轴工程文件，请选择 .lyric.json 或 .pjsk.json 文件')
@@ -182,6 +192,9 @@ def _decode_project(payload: Any) -> LyricProject:
             for segment in segments:
                 if not isinstance(segment, dict) or not isinstance(segment.get('text'), str):
                     raise ValueError('时间轴文本无效')
+                if any(_contains_line_break(segment.get(k)) for k in
+                       ('text', 'pron', 'words', 'pron_segments', 'pron_segs')):
+                    raise ValueError('时间轴文本不能包含换行符')
                 start, end = segment.get('start'), segment.get('end')
                 if any(type(v) not in (int, float) or not math.isfinite(v) for v in (start, end)):
                     raise ValueError('时间轴含有无效时间')

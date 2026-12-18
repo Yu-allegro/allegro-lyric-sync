@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AudioLines,
+  Info,
   Download,
   DownloadCloud,
   FolderOpen,
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   openExport: []
   openDoctor: []
   openUpdate: []
+  openAbout: []
 }>()
 
 const store = useProjectStore()
@@ -125,6 +127,7 @@ onBeforeUnmount(() => {
 
         <button
           ref="editBtnRef"
+          :disabled="store.alignStatus !== 'idle'"
           type="button"
           class="relative z-10 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12.5px] font-semibold btn-tactile cursor-pointer"
           :class="
@@ -177,6 +180,14 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="preview-control inline-flex items-center gap-1"
+        title="关于与许可" aria-label="关于与许可" @click="emit('openAbout')">
+        <Info class="size-4" /><span class="hidden xl:inline">关于与许可</span>
+      </button>
+      <button type="button" class="preview-control" :aria-pressed="store.lightMode"
+        title="关闭毛玻璃与折射效果" @click="store.lightMode = !store.lightMode">
+        轻量渲染
+      </button>
       <button
         v-if="store.availableUpdate"
         type="button"

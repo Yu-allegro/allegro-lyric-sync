@@ -708,6 +708,7 @@ pub fn start_align_impl(
         "language": "ja",
         "min_depth": map_min_depth(&req.depth),
         "with_melody": true,
+        "vocal_preview": true,
         "spectral_snap": req.spectral_snap,
         "qwen_rescue": req.qwen_rescue,
     });
@@ -1108,6 +1109,15 @@ fn run_job_monitor(
         }
     };
 
+    let preview = response_path.with_file_name("vocals.wav");
+    if preview.is_file() && project_io::media_identity(&req.media_path) == original_media {
+        if let Ok(cache) = app.path().app_cache_dir() {
+            let source = project_io::resolve_clean_path(&req.media_path);
+            if let Err(err) = crate::audio_preview::cache_vocals(&source, &preview, &cache) {
+                eprintln!("无法缓存人声: {err}");
+            }
+        }
+    }
     let project = LyricProject {
         paths: ProjectPaths {
             media: req.media_path.clone(),
@@ -1197,7 +1207,7 @@ fn run_job_monitor(
             status: "ok".to_string(),
             message: summary,
             error: None,
-            project: Some(project),
+            project: Some(project.into_web()),
             exported_files,
             export_error,
             elapsed_sec,

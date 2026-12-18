@@ -69,10 +69,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     s = get_settings()
 
-    def check(label: str, condition: bool, detail: str = "") -> None:
+    def check(label: str, condition: bool, detail: str = "", *, optional: bool = False) -> None:
         nonlocal ok
-        mark = "OK  " if condition else "缺失"
-        if not condition:
+        mark = "OK  " if condition else ("可选" if optional else "缺失")
+        if not condition and not optional:
             ok = False
         print(f"  [{mark}] {label}{('  — ' + detail) if detail else ''}")
 
@@ -88,7 +88,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     check("分离器模型目录", sep_dir.is_dir(), str(sep_dir))
 
     rmvpe = Path(s.melody.rmvpe_model_path)
-    check("RMVPE 权重（可选，缺则回落 FCPE）", rmvpe.is_file(), str(rmvpe))
+    check("RMVPE 权重（可选，缺则回落 FCPE）", rmvpe.is_file(), str(rmvpe), optional=True)
 
     owsm = s.alignment.owsm_python_path
     check("OWSM 隔离解释器（深栈必需）", bool(owsm) and Path(owsm).is_file(), str(owsm) if owsm else "未配置")

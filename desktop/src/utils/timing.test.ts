@@ -91,7 +91,17 @@ describe('timing helpers', () => {
     const shifted = shiftSegments(segs, -1.5)
     expect(shifted[0].start).toBe(0)
     expect(shifted[0].end).toBe(1)
-    expect(shifted[1].start).toBe(0.85)
+    expect(shifted[1].start).toBeCloseTo(segs[1].start - segs[0].start)
+  })
+
+  it('clamps a negative shift once for the whole selection', () => {
+    const segs = makeSampleSegments()
+    Object.assign(segs[0], { start: 0.3, end: 1 })
+    Object.assign(segs[1], { start: 1, end: 2 })
+    const shifted = shiftSegments(segs, -0.5, { indices: [1, 0] })
+    expect(shifted[0].end).toBe(0.7)
+    expect(shifted[1].start).toBe(0.7)
+    expect(shifted[2]).toEqual(segs[2])
   })
 
   it('formats compact ranges and supports undo/redo history', () => {

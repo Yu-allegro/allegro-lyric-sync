@@ -29,6 +29,10 @@ export async function openProjectCommand(path: string): Promise<OpenProjectResul
   return invoke<OpenProjectResult>('open_project', { path })
 }
 
+export function projectReuseError(project: LyricProject): Promise<string> {
+  return invoke<string>('project_reuse_error', { project })
+}
+
 export async function saveProjectCommand(path: string, project: LyricProject): Promise<void> {
   return invoke<void>('save_project', { path, project })
 }

@@ -26,6 +26,13 @@ def project(tmp_path):
     return value
 
 
+@pytest.mark.parametrize("field", ["text", "pron", "words", "pron_segs"])
+def test_reject_multiline_alignment(project, tmp_path, field):
+    project.outcome.segments[0][field] = "first\r\nsecond" if field == "text" else {"ja": "a\nb"}
+    with pytest.raises(ValueError, match="换行"):
+        save_project(project, tmp_path / "bad.lyric.json")
+
+
 def test_round_trip_survives_missing_sources(project, tmp_path):
     target = tmp_path/'歌曲.pjsk.json'
     save_project(project, target)

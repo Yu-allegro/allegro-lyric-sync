@@ -100,8 +100,8 @@ def test_shift_segments_global_and_partial():
     shifted_all = shift_segments(segs, -1.5)
     assert shifted_all[0]["start"] == 0.0
     assert shifted_all[0]["end"] == 1.5
-    assert shifted_all[1]["start"] == 1.3
-    assert shifted_all[1]["end"] == 2.5
+    assert shifted_all[1]["start"] == 1.8
+    assert shifted_all[1]["end"] == 3.0
 
     shifted_tail = shift_segments(segs, 0.5, start_index=1)
     assert shifted_tail[0]["start"] == 1.0

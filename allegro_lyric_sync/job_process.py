@@ -125,7 +125,10 @@ def _run_job(work: Path) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)-7s %(message)s')
     try:
         request = json.loads((work/'request.json').read_text(encoding='utf-8'))
-        outcome = LyricSyncPipeline().sync_file(
+        pipeline = LyricSyncPipeline()
+        if request.pop('vocal_preview', False):
+            pipeline.vocal_preview = work / 'vocals.wav'
+        outcome = pipeline.sync_file(
             **request, cancel_check=(work/'cancel').exists,
         )
         result = dict(status='ok', outcome=asdict(outcome))

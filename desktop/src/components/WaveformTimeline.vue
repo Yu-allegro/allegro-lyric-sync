@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { rates } from '../utils/playback'
+import { localFileToAssetUrl } from '../api/bridge'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeftRight,
@@ -12,7 +14,7 @@ import {
   ZoomIn,
 } from 'lucide-vue-next'
 import { useProjectStore } from '../stores/project'
-import type { Segment } from '../types/project'
+import type { Segment, WaveformPayload } from '../types/project'
 import { cloneSegments, formatMsTs, nudgeSegment, updateSegmentTiming } from '../utils/timing'
 
 const emit = defineEmits<{
@@ -23,7 +25,17 @@ const emit = defineEmits<{
 const store = useProjectStore()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const audioRef = ref<HTMLAudioElement | null>(null)
+const mixRef = ref<HTMLAudioElement | null>(null)
+const vocalRef = ref<HTMLAudioElement | null>(null)
+const useVocals = ref(false)
+const waveMode = ref<'mix' | 'vocals' | 'both'>('mix')
+const audioRef = computed(() => useVocals.value ? vocalRef.value : mixRef.value)
+const vocals = computed(() => store.waveform?.vocals)
+const vocalSrc = computed(() => vocals.value ? localFileToAssetUrl(vocals.value.wavPath) : undefined)
+watch(vocals, () => {
+  useVocals.value = false
+  waveMode.value = vocals.value ? 'both' : 'mix'
+}, { immediate: true })
 
 const pxPerSec = ref(95)
 const viewStart = ref(0)
@@ -121,6 +133,33 @@ function pickTickStep(pps: number): number {
   return 60
 }
 
+// Geometry depends on the viewport and immutable peaks, never on the playback clock.
+const shapes = new WeakMap<WaveformPayload, { key: string; path: Path2D }>()
+
+function waveformShape(layer: WaveformPayload, cssW: number, waveMid: number, waveHalf: number) {
+  const key = [cssW, viewStart.value, pxPerSec.value, waveMid, waveHalf].join('/')
+  const cached = shapes.get(layer)
+  if (cached?.key === key) return cached.path
+  const path = new Path2D()
+  const stepPx = Math.max(2, Math.min(4, pxPerSec.value * layer.binSec))
+  for (let px = 0; px < cssW; px += stepPx) {
+    const t0 = xToTime(px)
+    const t1 = xToTime(px + stepPx)
+    if (t1 < 0 || t0 > layer.duration) continue
+    const b0 = Math.max(0, Math.floor(t0 / layer.binSec))
+    const b1 = Math.min(layer.peaks.length - 1, Math.floor(t1 / layer.binSec))
+    let peak = 0
+    for (let b = b0; b <= b1; b++) {
+      if (layer.peaks[b] > peak) peak = layer.peaks[b]
+    }
+    const h = Math.max(1.5, peak * waveHalf)
+    const barW = Math.max(1.5, stepPx - 0.8)
+    path.roundRect(px, waveMid - h, barW, h * 2, Math.min(1.5, barW / 2))
+  }
+  shapes.set(layer, { key, path })
+  return path
+}
+
 function drawCanvas() {
   const canvas = canvasRef.value
   if (!canvas) return
@@ -207,7 +246,7 @@ function drawCanvas() {
   }
 
   // Waveform lane
-  const wf = store.waveform
+  const wf = waveMode.value === 'vocals' ? vocals.value : store.waveform
   const waveMid = (WAVE_TOP + WAVE_BOT) / 2
   const waveHalf = (WAVE_BOT - WAVE_TOP) / 2 - 2
   ctx.strokeStyle = '#F4DFE6'
@@ -217,8 +256,7 @@ function drawCanvas() {
   ctx.stroke()
 
   if (wf && wf.peaks.length > 0) {
-    const ph = store.playhead
-    const stepPx = Math.max(2, Math.min(4, pxPerSec.value * wf.binSec))
+    const layers = waveMode.value === 'both' && vocals.value ? [wf, vocals.value] : [wf]
     const playedGrad = ctx.createLinearGradient(0, WAVE_TOP, 0, WAVE_BOT)
     playedGrad.addColorStop(0, '#BF3F6B')
     playedGrad.addColorStop(0.5, '#E67399')
@@ -229,22 +267,18 @@ function drawCanvas() {
     unplayedGrad.addColorStop(0.5, '#FFCBD9')
     unplayedGrad.addColorStop(1, '#F7B0C4')
 
-    for (let px = 0; px < cssW; px += stepPx) {
-      const t0 = xToTime(px)
-      const t1 = xToTime(px + stepPx)
-      if (t1 < 0 || t0 > wf.duration) continue
-      const b0 = Math.max(0, Math.floor(t0 / wf.binSec))
-      const b1 = Math.min(wf.peaks.length - 1, Math.floor(t1 / wf.binSec))
-      let peak = 0
-      for (let b = b0; b <= b1; b++) {
-        if (wf.peaks[b] > peak) peak = wf.peaks[b]
-      }
-      const h = Math.max(1.5, peak * waveHalf)
-      const barW = Math.max(1.5, stepPx - 0.8)
-      ctx.fillStyle = t0 <= ph ? playedGrad : unplayedGrad
+    for (const layer of layers) {
+      const isVocal = layer === vocals.value
+      const shape = waveformShape(layer, cssW, waveMid, waveHalf)
+      ctx.fillStyle = isVocal ? '#42ACA7' : unplayedGrad
+      ctx.fill(shape)
+      ctx.save()
       ctx.beginPath()
-      ctx.roundRect(px, waveMid - h, barW, h * 2, Math.min(1.5, barW / 2))
-      ctx.fill()
+      ctx.rect(0, WAVE_TOP, Math.max(0, timeToX(store.playhead)), WAVE_BOT - WAVE_TOP)
+      ctx.clip()
+      ctx.fillStyle = isVocal ? '#146D72' : playedGrad
+      ctx.fill(shape)
+      ctx.restore()
     }
   } else {
     ctx.fillStyle = '#765866'
@@ -678,10 +712,59 @@ function stopRaf() {
   }
 }
 
+let startAt = 0
+let generation = 0
+
+function applyRate() {
+  if (audioRef.value) audioRef.value.playbackRate = store.playbackRate
+}
+watch(() => store.playbackRate, applyRate)
+
+async function playAt(time: number, mode: 'line' | 'continuous') {
+  const audio = audioRef.value
+  if (!audio) return
+  const id = ++generation
+  stopRaf()
+  try {
+    applyRate()
+    audio.currentTime = Math.max(0, time)
+    store.playhead = time
+    ensureTimeVisible(time)
+    await audio.play()
+    if (generation !== id) return
+    store.isPlaying = true
+    store.playMode = mode
+    startPlaybackLoop()
+  } catch (err) {
+    if (generation !== id) return
+    store.stopAudio()
+    store.setStatus(`音频试听启动失败：${String(err)}`, 'warning')
+  }
+}
+
+function switchSource() {
+  const time = store.isPlaying ? audioRef.value?.currentTime ?? store.playhead : store.playhead
+  generation++
+  audioRef.value?.pause()
+  useVocals.value = !useVocals.value
+  if (store.isPlaying) void playAt(time, activeStopAt === null ? 'continuous' : 'line')
+}
+
+function finishLine() {
+  if (store.loopActiveLine && activeStopAt !== null && startAt < activeStopAt &&
+      startAt < (audioRef.value?.duration ?? 0)) {
+    void playAt(startAt, 'line')
+  } else {
+    if (activeStopAt !== null) store.playhead = activeStopAt
+    store.stopAudio()
+  }
+}
+
 function startPlaybackLoop() {
   stopRaf()
   const tick = () => {
     const audio = audioRef.value
+    if (audio?.ended) return // The ended event handles the last line, even without a frame tick.
     if (!audio || audio.paused) {
       store.isPlaying = false
       store.playMode = 'idle'
@@ -693,13 +776,7 @@ function startPlaybackLoop() {
     store.playhead = now
     ensureTimeVisible(now)
     if (activeStopAt !== null && now >= activeStopAt) {
-      audio.pause()
-      store.playhead = activeStopAt
-      store.isPlaying = false
-      store.playMode = 'idle'
-      activeStopAt = null
-      rafId = null
-      drawCanvas()
+      finishLine()
       return
     }
     drawCanvas()
@@ -712,33 +789,20 @@ watch(
   () => store.playRequest,
   async (req) => {
     if (!req || !audioRef.value || !store.audioSrc) return
-    const audio = audioRef.value
+    startAt = req.startTime
     activeStopAt = req.stopTime
-    audio.currentTime = Math.max(0, req.startTime)
-    store.playhead = audio.currentTime
-    ensureTimeVisible(store.playhead)
-    try {
-      await audio.play()
-      store.isPlaying = true
-      store.playMode = req.mode
-      startPlaybackLoop()
-    } catch (err) {
-      store.setStatus(
-        `音频试听启动失败：${err instanceof Error ? err.message : String(err)}`,
-        'warning',
-      )
-    }
+    await playAt(startAt, req.stopTime === null ? 'continuous' : 'line')
   },
 )
 
 watch(
   () => store.stopRequestId,
   () => {
+    generation++
     activeStopAt = null
     stopRaf()
-    if (audioRef.value && !audioRef.value.paused) {
-      audioRef.value.pause()
-    }
+    mixRef.value?.pause()
+    vocalRef.value?.pause()
     drawCanvas()
   },
 )
@@ -754,7 +818,7 @@ watch(
 )
 
 watch(
-  () => [store.segments, store.selectedIndices, store.waveform, store.playhead, pxPerSec.value, viewStart.value],
+  () => [store.isPlaying ? null : store.playhead, store.segments, store.selectedIndices, store.waveform, waveMode.value, pxPerSec.value, viewStart.value],
   () => drawCanvas(),
   { deep: false },
 )
@@ -768,6 +832,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  generation++
+  mixRef.value?.pause()
+  vocalRef.value?.pause()
+  store.stopAudio()
   stopRaf()
   resizeObserver?.disconnect()
 })
@@ -775,14 +843,18 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="studio-card studio-card-dense p-3.5 flex flex-col gap-2.5"
+    class="wave-panel studio-card studio-card-dense p-3.5 flex flex-col gap-2.5"
     aria-label="波形与字幕时间轴"
   >
     <audio
-      ref="audioRef"
+      ref="mixRef"
       :src="store.audioSrc || undefined"
       preload="auto"
-      @ended="store.stopAudio()"
+      @loadedmetadata="applyRate"
+      @ended="!useVocals && finishLine()"
+    />
+    <audio ref="vocalRef" :src="vocalSrc" preload="auto" @loadedmetadata="applyRate"
+      @ended="useVocals && finishLine()"
     />
 
     <!-- 顶部控制条 -->
@@ -820,6 +892,20 @@ onBeforeUnmount(() => {
           停止
         </button>
 
+        <select v-model.number="store.playbackRate" class="preview-control" aria-label="试听倍速" title="逗号减速，句号加速">
+          <option v-for="rate in rates" :key="rate" :value="rate">{{ rate }}×</option>
+        </select>
+        <button type="button" class="preview-control" :aria-pressed="store.loopActiveLine"
+          title="仅循环单句试听（L）" @click="store.loopActiveLine = !store.loopActiveLine">单句循环</button>
+        <template v-if="vocals">
+          <select v-model="waveMode" class="preview-control" aria-label="波形显示">
+            <option value="both">叠加波形</option>
+            <option value="mix">原曲波形</option>
+            <option value="vocals">人声波形</option>
+          </select>
+          <button type="button" class="preview-control" :aria-pressed="useVocals"
+            title="切换原曲与纯人声试听" @click="switchSource">{{ useVocals ? '听人声' : '听原曲' }}</button>
+        </template>
         <span
           class="lg-well ml-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-semibold text-[var(--pink)] tabular-nums"
           title="当前播放指针位置"

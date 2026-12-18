@@ -1,3 +1,6 @@
+import { ask } from '@tauri-apps/plugin-dialog'
+import { draftFor } from '../utils/drafts'
+import { readPlayback } from '../utils/playback'
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { Update } from '@tauri-apps/plugin-updater'
@@ -11,6 +14,7 @@ import {
   localFileToAssetUrl,
   openFolderCommand,
   openProjectCommand,
+  projectReuseError,
   pickMediaFile,
   pickProjectFile,
   pickSaveProjectPath,
@@ -70,6 +74,39 @@ export const useProjectStore = defineStore('project', () => {
   const filePath = ref<string>('')
   const project = ref<LyricProject | null>(null)
   const dirty = ref(false)
+  const pendingAction = ref('')
+  const guarding = ref(false)
+  type Decision = 'save' | 'discard' | 'cancel'
+  let decide: ((choice: Decision) => void) | undefined
+
+  function resolveUnsaved(choice: Decision) {
+    decide?.(choice)
+    decide = undefined
+    pendingAction.value = ''
+  }
+
+  async function guardProject(action: string) {
+    if (guarding.value || downloadingUpdate.value || alignStatus.value !== 'idle') return false
+    if (!dirty.value || !project.value) return true
+    guarding.value = true
+    try {
+      const choice = await new Promise<Decision>(resolve => {
+        decide = resolve
+        pendingAction.value = action
+      })
+      if (choice === 'save') return await saveProject()
+      return choice === 'discard'
+    } finally {
+      guarding.value = false
+    }
+  }
+
+  async function discardForExit() {
+    if (!dirty.value) return
+    clearTimeout(draftTimer)
+    await draftFor(filePath.value, null).catch(draftError)
+    dirty.value = false
+  }
   const mediaExists = ref(false)
   const reuseError = ref('')
 
@@ -84,6 +121,18 @@ export const useProjectStore = defineStore('project', () => {
   const waveformLoading = ref(false)
   const waveformError = ref('')
   const audioSrc = ref('')
+
+  const playback = readPlayback()
+  const playbackRate = ref(playback.rate)
+  const lightMode = ref(playback.light)
+  const loopActiveLine = ref(false)
+  watch([playbackRate, lightMode], ([rate, light]) => {
+    try {
+      localStorage.setItem('allegro.playback', JSON.stringify({ rate, light }))
+    } catch {
+      setStatus('无法保存试听与渲染偏好', 'warning')
+    }
+  })
 
   const playhead = ref(0)
   const isPlaying = ref(false)
@@ -245,7 +294,47 @@ export const useProjectStore = defineStore('project', () => {
     return typeof c === 'number' && c < LOW_CONFIDENCE_THRESHOLD
   }
 
+  let base = ''
+  let draftTimer: ReturnType<typeof setTimeout> | undefined
+  function draftError() {
+    setStatus('暂存不可用，请按 Ctrl+S 手动保存工程', 'warning')
+  }
+  function flushDraft() {
+    clearTimeout(draftTimer)
+    if (!dirty.value || !project.value) return
+    void draftFor(filePath.value, {
+      savedAt: Date.now(), base, project: JSON.parse(JSON.stringify(project.value)),
+    }).catch(draftError)
+  }
+  watch([project, dirty], () => {
+    clearTimeout(draftTimer)
+    if (dirty.value) draftTimer = setTimeout(flushDraft, 1500)
+  }, { deep: true })
+
+  async function recoverDraft(path: string, original: string) {
+    try {
+      const draft = await draftFor(path)
+      if (!draft || draft.base !== original || JSON.stringify(draft.project) === original) return
+      const time = new Date(draft.savedAt).toLocaleString()
+      if (await ask(`发现「${draft.project.paths.media}」在 ${time} 的未保存暂存，是否恢复？`,
+        { title: '恢复工程', okLabel: '恢复', cancelLabel: '忽略' })) return draft.project
+    } catch {
+      draftError()
+    }
+  }
+
+  async function recoverUnnamed() {
+    const recovered = await recoverDraft('', '')
+    if (!recovered || project.value || alignStatus.value !== 'idle') return
+    const error = recovered.outcome ? await projectReuseError(recovered) : ''
+    if (!project.value && alignStatus.value === 'idle') loadEditor('', recovered, true, false, error)
+  }
+
+  let waveformVersion = 0
   async function refreshWaveform(mediaPath: string) {
+    const version = ++waveformVersion
+    stopAudio()
+    waveformLoading.value = false
     waveform.value = null
     audioSrc.value = ''
     waveformError.value = ''
@@ -256,40 +345,56 @@ export const useProjectStore = defineStore('project', () => {
     waveformLoading.value = true
     try {
       const status = await checkMediaStatusCommand(mediaPath)
+      if (version !== waveformVersion) return
       mediaExists.value = status.exists
       if (!status.exists) {
         waveformError.value = '未找到关联音视频文件，可点击「重新定位音视频」恢复试听，仍可直接编辑与导出字幕。'
         return
       }
       const data = await prepareWaveformCommand(mediaPath)
+      if (version !== waveformVersion) return
       waveform.value = data
       audioSrc.value = localFileToAssetUrl(data.wavPath)
     } catch (err) {
+      if (version !== waveformVersion) return
       waveformError.value = err instanceof Error ? err.message : String(err)
     } finally {
-      waveformLoading.value = false
+      if (version === waveformVersion) waveformLoading.value = false
     }
   }
 
   async function openProjectFromPath(path: string) {
     stopAudio()
     const res = await openProjectCommand(path)
-    filePath.value = res.path
-    project.value = res.project
-    dirty.value = false
-    mediaExists.value = res.mediaExists
-    reuseError.value = res.reuseError
+    const original = JSON.stringify(res.project)
+    // A dirty editor reaches this point only after the user chooses to discard.
+    const discard = dirty.value
+    const previous = filePath.value
+    const recovered = discard && previous === res.path ? undefined : await recoverDraft(res.path, original)
+    const error = recovered?.outcome ? await projectReuseError(recovered) : res.reuseError
+    if (discard) void draftFor(previous, null).catch(draftError)
+    base = original
+    loadEditor(res.path, recovered ?? res.project, !!recovered, res.mediaExists, error)
+    recentProjects.value = recordRecentProject(res.path)
+  }
+
+  function loadEditor(path: string, data: LyricProject, restored: boolean, exists: boolean, error: string) {
+    filePath.value = path
+    project.value = data
+    dirty.value = restored
+    mediaExists.value = exists
+    reuseError.value = error
     history.clear()
     historyTick.value++
     lowConfidenceOnly.value = false
     searchQuery.value = ''
 
-    const segCount = res.project.outcome?.segments.length ?? 0
+    const segCount = data.outcome?.segments.length ?? 0
     if (segCount > 0) {
       selectedIndices.value = [0]
       activeIndex.value = 0
       selectionAnchor.value = 0
-      playhead.value = res.project.outcome!.segments[0].start
+      playhead.value = data.outcome!.segments[0].start
     } else {
       selectedIndices.value = []
       activeIndex.value = null
@@ -298,9 +403,9 @@ export const useProjectStore = defineStore('project', () => {
     }
 
     setStatus(`已载入工程「${projectName.value}」，共 ${segCount} 句歌词`, 'success')
-    recentProjects.value = recordRecentProject(res.path)
+    if (restored) setStatus('已恢复暂存，请确认后保存工程', 'success')
     activeTab.value = 'edit'
-    void refreshWaveform(res.project.paths.media)
+    void refreshWaveform(data.paths.media)
   }
 
   async function openProjectDialog(): Promise<boolean> {
@@ -315,14 +420,32 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function saveSnapshot(path: string) {
+    const previous = filePath.value
+    const current = project.value!
+    const snapshot = JSON.stringify(current)
+    await saveProjectCommand(path, JSON.parse(snapshot))
+    if (project.value !== current || previous !== filePath.value) return false
+    clearTimeout(draftTimer)
+    base = snapshot
+    filePath.value = path
+    void draftFor(previous, null).catch(draftError)
+    if (previous !== path) void draftFor(path, null).catch(draftError)
+    dirty.value = JSON.stringify(current) !== snapshot
+    if (dirty.value) {
+      flushDraft()
+      setStatus('保存期间有新修改，请再次保存', 'warning')
+    }
+    return !dirty.value
+  }
+
   async function saveProject(): Promise<boolean> {
     if (!project.value) return false
     if (!filePath.value) {
       return saveProjectAs()
     }
     try {
-      await saveProjectCommand(filePath.value, project.value)
-      dirty.value = false
+      if (!await saveSnapshot(filePath.value)) return false
       recentProjects.value = recordRecentProject(filePath.value)
       setStatus(`工程已保存：${projectName.value}`, 'success')
       return true
@@ -344,9 +467,7 @@ export const useProjectStore = defineStore('project', () => {
     const chosen = await pickSaveProjectPath(defaultTarget)
     if (!chosen) return false
     try {
-      await saveProjectCommand(chosen, project.value)
-      filePath.value = chosen
-      dirty.value = false
+      if (!await saveSnapshot(chosen)) return false
       recentProjects.value = recordRecentProject(chosen)
       setStatus(`工程已另存为：${projectName.value}`, 'success')
       return true
@@ -358,15 +479,25 @@ export const useProjectStore = defineStore('project', () => {
 
   async function relinkMedia() {
     if (!project.value) return
+    const current = project.value
     const chosen = await pickMediaFile()
-    if (!chosen) return
+    if (!chosen || current !== project.value) return
     try {
       const status = await checkMediaStatusCommand(chosen)
-      project.value.paths.media = chosen
-      if (project.value.outcome) {
-        project.value.aligned_media = status.identity
+      if (current !== project.value) return
+      if (!status.exists) throw new Error('所选文件不存在，原工程未修改')
+      const old = current.aligned_media
+      if (current.outcome && (old.size == null || old.mtime_ns == null ||
+          old.size !== status.identity.size || String(old.mtime_ns) !== String(status.identity.mtime_ns))) {
+        throw new Error('文件大小或修改时间与原音频不符，已保留原工程。请在自动打轴页为新文件重新打轴。')
       }
-      reuseError.value = ''
+      const candidate = { ...current, paths: { ...current.paths, media: chosen },
+        aligned_media: current.outcome ? status.identity : old }
+      const error = current.outcome ? await projectReuseError(candidate) : ''
+      if (project.value !== current) return
+      current.paths.media = chosen
+      current.aligned_media = candidate.aligned_media
+      reuseError.value = error
       dirty.value = true
       setStatus('已重新关联音视频文件，正在生成试听波形…', 'info')
       await refreshWaveform(chosen)
@@ -603,7 +734,13 @@ export const useProjectStore = defineStore('project', () => {
     const startIndex = options.scope === 'fromActive' && activeIndex.value !== null ? activeIndex.value : 0
     const indices = options.scope === 'selected' ? selectedIndices.value : null
     const next = shiftSegments(segs, options.deltaSeconds, { startIndex, indices })
-    const ms = Math.round(options.deltaSeconds * 1000)
+    const first = indices?.[0] ?? startIndex
+    if (!segs[first]) return
+    const ms = Math.round((next[first].start - segs[first].start) * 1000)
+    if (!ms) {
+      setStatus('已到时间轴起点或偏移不足 1 毫秒，未修改时间', 'info')
+      return
+    }
     const sign = ms >= 0 ? `+${ms}` : `${ms}`
     commitTiming(`整体偏移 ${sign}ms`, next)
   }
@@ -682,6 +819,10 @@ export const useProjectStore = defineStore('project', () => {
 
   async function runExport(): Promise<string[]> {
     if (!project.value) throw new Error('尚未打开任何工程')
+    if (project.value.outcome) {
+      reuseError.value = await projectReuseError(project.value)
+      if (reuseError.value) throw new Error(reuseError.value)
+    }
     const written = await exportProjectCommand(project.value)
     setStatus(`已导出 ${written.length} 个字幕文件`, 'success')
     return written
@@ -775,6 +916,11 @@ export const useProjectStore = defineStore('project', () => {
 
   async function installAvailableUpdate() {
     if (!pendingUpdateHandle || downloadingUpdate.value) return
+    if (alignStatus.value !== 'idle') {
+      updateStatusText.value = '请先停止打轴或等待任务结束，再安装更新。'
+      return
+    }
+    if (!await guardProject('安装更新并重启')) return
     downloadingUpdate.value = true
     downloadPercent.value = 0
     updateStatusText.value = '正在下载更新安装包…'
@@ -890,6 +1036,7 @@ export const useProjectStore = defineStore('project', () => {
       setStatus(alignValidation.value.blockingReason, 'warning')
       return
     }
+    if (!await guardProject('开始打轴并替换当前工程')) return
     stopAudio()
     alignError.value = ''
     lastExportedFiles.value = []
@@ -926,9 +1073,12 @@ export const useProjectStore = defineStore('project', () => {
 
   async function requestStopAlignment() {
     if (alignStatus.value === 'idle') return
-    const force = alignStatus.value === 'stopping'
+    const previous = alignStatus.value
+    const force = previous === 'stopping'
     try {
       const res = await stopAlignCommand(force)
+      // The finished event can arrive before the stop command returns.
+      if (alignStatus.value !== previous) return
       if (res.state === 'graceful') {
         alignStatus.value = 'stopping'
         appendAlignLog('WARNING', res.message)
@@ -967,6 +1117,8 @@ export const useProjectStore = defineStore('project', () => {
     lastExportedFiles.value = payload.exportedFiles ?? []
 
     // Load resulting project into the editing workbench without discarding on export failure
+    if (dirty.value && filePath.value) void draftFor(filePath.value, null).catch(draftError)
+    base = ''
     filePath.value = ''
     project.value = payload.project
     dirty.value = true
@@ -1056,6 +1208,8 @@ export const useProjectStore = defineStore('project', () => {
     effectiveEn,
     isLowConfidence,
     refreshWaveform,
+    guardProject, pendingAction, guarding, resolveUnsaved, discardForExit,
+    playbackRate, lightMode, loopActiveLine, recoverUnnamed, flushDraft,
     openProjectFromPath,
     openProjectDialog,
     saveProject,

@@ -41,10 +41,12 @@ def ass_ts(t: float) -> str:
 
 
 def lrc_ts(t: float) -> str:
-    t = max(0.0, t)
-    m = int(t // 60)
-    s = t - m * 60
-    return f"[{m:02d}:{s:05.2f}]"
+    minutes, cs = divmod(round(max(0.0, t) * 100), 6000)
+    return f"[{minutes:02d}:{cs // 100:02d}.{cs % 100:02d}]"
+
+
+def _single_line(text: str) -> str:
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
 
 
 @dataclass
@@ -64,7 +66,7 @@ class CaptionBlock:
         for key in want:
             val = {"ja": self.ja, "romaji": self.romaji, "zh": self.zh, "en": self.en}.get(key, "")
             if val:
-                out.append(val)
+                out.append(_single_line(val))
         return out
 
 
@@ -213,7 +215,7 @@ def to_srt(blocks: list[CaptionBlock], want: Iterable[str]) -> str:
 
 
 def _ass_escape(text: str) -> str:
-    return text.replace("{", "(").replace("}", ")")
+    return _single_line(text).replace("{", "(").replace("}", ")")
 
 
 def _extract_segments(outcome: Any) -> list[dict[str, Any]]:

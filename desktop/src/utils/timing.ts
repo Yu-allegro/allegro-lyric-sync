@@ -284,6 +284,9 @@ export function shiftSegments(
     for (let i = lo; i < hi; i++) targets.push(i)
   }
 
+  if (delta < 0) {
+    for (const i of targets) delta = Math.max(delta, -result[i].start)
+  }
   for (const i of targets) {
     const seg = result[i]
     const oldS = Number(seg.start)

@@ -266,6 +266,8 @@ def shift_segments(
         lo = max(0, start_index)
         hi = min(len(result), len(result) if end_index is None else end_index)
         targets = list(range(lo, hi))
+    if targets and delta < 0:
+        delta = max(delta, -min(float(result[i]["start"]) for i in targets))
     for i in targets:
         seg = result[i]
         old_s = float(seg["start"])

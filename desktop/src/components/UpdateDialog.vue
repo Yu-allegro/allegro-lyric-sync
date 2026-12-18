@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { version } from '../../package.json'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { DownloadCloud, RefreshCw, Sparkles, X } from 'lucide-vue-next'
 import { useProjectStore } from '../stores/project'
@@ -16,7 +17,7 @@ const store = useProjectStore()
 const dialogRef = ref<HTMLDialogElement | null>(null)
 let cleanupLightDismiss: (() => void) | null = null
 
-const CURRENT_VERSION = '0.3.3'
+const CURRENT_VERSION = version
 
 watch(
   () => props.open,
@@ -48,6 +49,10 @@ function onDialogClose() {
   if (dialogRef.value) {
     dialogRef.value.returnValue = ''
   }
+  if (store.downloadingUpdate) {
+    dialogRef.value?.showModal()
+    return
+  }
   emit('close')
 }
 
@@ -60,7 +65,8 @@ function closeDialog() {
   <dialog
     ref="dialogRef"
     class="app-dialog"
-    closedby="any"
+    :closedby="store.downloadingUpdate ? 'none' : 'any'"
+    @cancel="store.downloadingUpdate && $event.preventDefault()"
     aria-labelledby="update-title"
     @close="onDialogClose"
   >

@@ -168,6 +168,20 @@ def _stranded_count(results: list[Any], activity: Any) -> int:
     return _stranded_sites(results, activity.regions)
 
 
+def _write_vocal_preview(source: Path, target: Path) -> None:
+    import subprocess
+
+    try:
+        subprocess.run(
+            [_ffmpeg_executable(), "-v", "error", "-nostdin", "-y", "-i", str(source),
+             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(target)],
+            check=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        target.unlink(missing_ok=True)
+        logger.warning("无法生成纯人声试听，仍可使用原曲", exc_info=True)
+
+
 def _write_stems_for_two_pass(sep_result: Any, temp_dir: Path) -> tuple[Path, Path]:
     """2패스가 쓰는 vocals/inst wav를 임시 디렉터리에 쓴다 (원본과 동일한 배치).
 
@@ -350,6 +364,7 @@ class LyricSyncPipeline:
 
     def __init__(self, settings: Any | None = None) -> None:
         self._settings = settings
+        self.vocal_preview: Path | None = None
 
     @property
     def settings(self) -> Any:
@@ -663,6 +678,8 @@ class LyricSyncPipeline:
                 ),
             )
             _check_cancel(cancel_check)
+            if self.vocal_preview is not None:
+                _write_vocal_preview(vocals_path, self.vocal_preview)
         finally:
             refiner.release_model()
             release_models()

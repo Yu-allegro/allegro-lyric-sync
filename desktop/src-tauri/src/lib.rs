@@ -22,10 +22,15 @@ fn open_project(path: String) -> Result<OpenProjectResult, String> {
     let reuse_error = project_io::reuse_error(&project);
     Ok(OpenProjectResult {
         path,
-        project,
+        project: project.into_web(),
         media_exists,
         reuse_error,
     })
+}
+
+#[tauri::command]
+fn project_reuse_error(project: LyricProject) -> String {
+    project_io::reuse_error(&project)
 }
 
 #[tauri::command]
@@ -52,7 +57,7 @@ fn import_track_file(path: String) -> Result<Vec<String>, String> {
 fn check_media_status(path: String) -> MediaStatusResult {
     let resolved = project_io::resolve_clean_path(&path);
     let exists = !path.trim().is_empty() && resolved.is_file();
-    let identity = project_io::media_identity(&path);
+    let identity = project_io::web_identity(project_io::media_identity(&path));
     MediaStatusResult { exists, identity }
 }
 
@@ -144,6 +149,18 @@ pub fn open_folder_path(path: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_credit(key: &str) -> Result<(), String> {
+    let url = match key {
+        "project" => "https://github.com/Yu-allegro/allegro-lyric-sync",
+        "everyric" => "https://github.com/onpe5679/Everyric2",
+        "mms" => "https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn",
+        _ => return Err("未知项目链接".into()),
+    };
+    Command::new("explorer.exe").arg(url).spawn()
+        .map(|_| ()).map_err(|e| format!("无法打开链接: {e}"))
+}
+
+#[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
     open_folder_path(&path)
 }
@@ -157,6 +174,7 @@ pub fn run() {
         .manage(AlignRunnerState::default())
         .invoke_handler(tauri::generate_handler![
             open_project,
+            project_reuse_error,
             save_project,
             check_export_conflicts,
             export_project,
@@ -164,6 +182,7 @@ pub fn run() {
             check_media_status,
             prepare_waveform,
             open_folder,
+            open_credit,
             detect_runtime,
             save_runtime_settings,
             run_doctor,

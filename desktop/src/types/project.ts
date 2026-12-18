@@ -85,6 +85,7 @@ export interface WaveformPayload {
   duration: number
   binSec: number
   peaks: number[]
+  vocals?: WaveformPayload | null
 }
 
 export interface GapFillReport {
