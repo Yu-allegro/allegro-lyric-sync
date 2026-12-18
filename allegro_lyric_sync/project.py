@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -228,22 +229,76 @@ def export_project(
     blocks = project.blocks()
     tracks = parse_tracks(project.tracks)
     targets = project.export_paths()
-    staged: list[tuple[Path, Path]] = []
-    try:
-        for fmt, target in zip(project.formats, targets, strict=True):
-            _check_cancel(cancel_check)
-            fn, _ext = FORMATS[fmt]
+    return export_blocks(blocks, tracks, project.formats, targets, project.outcome, cancel_check)
+
+
+def export_blocks(blocks, tracks, formats, targets, outcome, cancel_check=None) -> list[Path]:
+    """Publish a single-directory batch. Keep recovery files if rollback fails."""
+    if not targets or len(set(targets)) != len(targets):
+        raise ValueError('请选择输出格式且不要重复')
+    directory = targets[0].parent
+    if any(path.parent != directory for path in targets):
+        raise ValueError('同批字幕必须输出到同一目录')
+    rendered = []
+    for fmt, target in zip(formats, targets, strict=True):
+        _check_cancel(cancel_check)
+        fn, _ = FORMATS[fmt]
+        try:
             if fmt == 'json':
-                content = fn(blocks, project.outcome)
+                content = (json.dumps(outcome, ensure_ascii=False, indent=1)
+                           if isinstance(outcome, dict) else fn(blocks, outcome))
             elif fmt == 'kass':
-                content = fn(blocks, tracks, project.outcome)
+                segments = outcome.get('segments') if isinstance(outcome, dict) else outcome
+                content = fn(blocks, tracks, segments)
             else:
                 content = fn(blocks, tracks)
-            staged.append((_stage_text(target, content), target))
-        _check_cancel(cancel_check)
-        for stage, target in staged:
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise ValueError(f'渲染失败：{target} — {exc}') from exc
+        rendered.append((target, content))
+
+    _check_cancel(cancel_check)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix='.allegro-export-', dir=directory))
+    except OSError as exc:
+        raise OSError(f'准备导出失败：{directory} — {exc}') from exc
+    staged = []
+    committed = []
+    keep = False
+    phase = '准备导出'
+    try:
+        for target, content in rendered:
+            _check_cancel(cancel_check)
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise OSError('目标不是普通文件')
+            backup = None
+            if target.exists():
+                backup = work / target.name
+                shutil.copy2(target, backup)
+            staged.append((_stage_text(work / target.name, content), target, backup))
+        phase = '写入字幕'
+        for stage, target, backup in staged:
+            _check_cancel(cancel_check)
             stage.replace(target)
+            committed.append((target, backup))
+    except BaseException as exc:
+        failures = []
+        for path, original in reversed(committed):
+            try:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    original.replace(path)
+            except OSError as rollback:
+                failures.append(f'{path} — {rollback}')
+        if failures:
+            keep = True
+            raise OSError(f'{phase}失败：{target} — {exc}。回滚未完成，备份目录：{work}。'
+                          + '；'.join(failures)) from exc
+        if isinstance(exc, OSError):
+            raise OSError(f'{phase}失败：{target} — {exc}。本批未生效，请检查文件占用和目录权限') from exc
+        raise
     finally:
-        for stage, _target in staged:
-            stage.unlink(missing_ok=True)
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
     return targets

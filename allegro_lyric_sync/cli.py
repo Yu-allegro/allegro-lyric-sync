@@ -163,6 +163,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 2
     tracks = parse_tracks(args.tracks)
     formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
+    if not formats or len(set(formats)) != len(formats):
+        print("错误：请选择输出格式且不要重复", file=sys.stderr)
+        return 2
     for fmt in formats:
         if fmt not in FORMATS:
             print(f"错误：未知格式 {fmt!r}（可用: {', '.join(FORMATS)}）", file=sys.stderr)
@@ -206,20 +209,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     for w in warnings:
         print(f"  ! {w}", file=sys.stderr)
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem = media.stem
-    written: list[Path] = []
-    for fmt in formats:
-        fn, ext = FORMATS[fmt]
-        if fmt == "json":
-            content = fn(blocks, outcome)
-        elif fmt == "kass":
-            content = fn(blocks, tracks, outcome)
-        else:
-            content = fn(blocks, tracks)
-        path = out_dir / f"{stem}.{ext}"
-        path.write_text(content, encoding="utf-8")
-        written.append(path)
+    written = _export(blocks, tracks, formats, out_dir, media.stem, outcome)
 
     confs = [s["confidence"] for s in outcome.segments if s.get("confidence")]
     print()
@@ -271,22 +261,20 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         return 2
     tracks = parse_tracks(args.tracks)
     out_dir = Path(args.output).expanduser() if args.output else src.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for fmt in [f.strip().lower() for f in args.format.split(",") if f.strip()]:
-        if fmt not in FORMATS:
-            print(f"错误：未知格式 {fmt!r}（可用: {', '.join(FORMATS)}）", file=sys.stderr)
-            return 2
-        fn, ext = FORMATS[fmt]
-        if fmt == "kass":
-            content = fn(blocks, tracks, payload.get("segments"))
-        elif fmt == "json":
-            content = fn(blocks)
-        else:
-            content = fn(blocks, tracks)
-        path = out_dir / f"{src.stem}.{ext}"
-        path.write_text(content, encoding="utf-8")
+    formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
+    if not formats or any(fmt not in FORMATS for fmt in formats) or len(set(formats)) != len(formats):
+        print("错误：请选择有效且不重复的输出格式", file=sys.stderr)
+        return 2
+    for path in _export(blocks, tracks, formats, out_dir, src.stem, payload):
         print(f"  {path}")
     return 0
+
+
+def _export(blocks, tracks, formats, directory, stem, outcome):
+    from allegro_lyric_sync.project import export_blocks
+
+    paths = [directory / f"{stem}.{FORMATS[fmt][1]}" for fmt in formats]
+    return export_blocks(blocks, tracks, formats, paths, outcome)
 
 
 def build_parser() -> argparse.ArgumentParser:

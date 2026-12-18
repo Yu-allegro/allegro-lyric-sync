@@ -63,6 +63,35 @@ class ExportContract(unittest.TestCase):
                     else:
                         self.assertEqual(file.read_bytes(), expected.replace("\n", os.linesep).encode())
 
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing semantics")
+    def test_locked_target_restores_earlier_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = load_project(SAMPLE)
+            project.outdir = tmp
+            project.formats = ["srt", "lrc", "ass"]
+            first, new, locked = project.export_paths()
+            first.write_bytes(b"old")
+            locked.write_bytes(b"locked")
+            with locked.open("rb"), self.assertRaisesRegex(OSError, r"写入字幕失败.*\.ass.*本批未生效"):
+                export_project(project)
+            self.assertEqual(first.read_bytes(), b"old")
+            self.assertEqual(locked.read_bytes(), b"locked")
+            self.assertFalse(new.exists())
+            self.assertEqual(set(Path(tmp).iterdir()), {first, locked})
+
+    def test_cancel_after_first_replacement(self):
+        from allegro_lyric_sync.pipeline import SyncCancelled
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = load_project(SAMPLE)
+            project.outdir = tmp
+            first = project.export_paths()[0]
+            first.write_bytes(b"old")
+            with self.assertRaises(SyncCancelled):
+                export_project(project, lambda: first.read_bytes() != b"old")
+            self.assertEqual(first.read_bytes(), b"old")
+            self.assertEqual(list(Path(tmp).iterdir()), [first])
+
     def test_export_needs_no_ml_or_gui(self):
         code = """
 import sys

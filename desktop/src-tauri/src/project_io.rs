@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 use tempfile::NamedTempFile;
 
 mod render;
+mod transaction;
 mod validation;
 use validation::RULES;
 pub use validation::{decode_project_str, validate_project};
@@ -680,16 +681,12 @@ pub fn export_project(project: &LyricProject) -> Result<Vec<String>, String> {
 
     let mut rendered: Vec<(PathBuf, String)> = Vec::with_capacity(targets.len());
     for (fmt, target) in targets {
-        let content = render::render(&fmt, &blocks, &want, project.outcome.as_ref())?;
+        let content = render::render(&fmt, &blocks, &want, project.outcome.as_ref())
+            .map_err(|error| format!("渲染失败：{} — {error}", target.display()))?;
         rendered.push((target, content));
     }
 
-    let mut written = Vec::with_capacity(rendered.len());
-    for (target, content) in rendered {
-        write_atomic_utf8(&target, &content)?;
-        written.push(target.to_string_lossy().into_owned());
-    }
-    Ok(written)
+    transaction::publish(rendered)
 }
 
 #[cfg(test)]

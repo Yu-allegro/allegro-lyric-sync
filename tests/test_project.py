@@ -147,3 +147,37 @@ def test_empty_draft_round_trip(tmp_path):
     project = LyricProject()
     save_project(project, target)
     assert load_project(target) == project
+
+
+def test_rollback_failure_preserves_backup(project, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    outputs = export_project(project)
+    first, second = outputs[:2]
+    before = first.read_bytes()
+    project.texts['zh'][0] = '修改'
+    replace = Path.replace
+
+    def locked(path, target):
+        if target == second or path.name == first.name:
+            raise PermissionError("locked")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, 'replace', locked)
+    with pytest.raises(OSError, match='回滚未完成') as error:
+        export_project(project)
+    backup, = (tmp_path / 'exports').glob('.allegro-export-*')
+    assert str(backup) in str(error.value)
+    assert (backup / first.name).read_bytes() == before
+
+
+def test_cli_inspect_validates_batch_before_writing(tmp_path):
+    from allegro_lyric_sync.cli import main
+
+    source = tmp_path / 'song.json'
+    data = dict(blocks=[dict(start=0, end=1, ja='音')], segments=[dict(text='音')])
+    source.write_text(json.dumps(data), encoding='utf8')
+    assert main(['inspect', str(source), '--format', 'srt,bad']) == 2
+    assert not source.with_suffix('.srt').exists()
+    assert main(['inspect', str(source), '--format', 'srt,json']) == 0
+    assert json.loads(source.read_text(encoding='utf8')) == data
