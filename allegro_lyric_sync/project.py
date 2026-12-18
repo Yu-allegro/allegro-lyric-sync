@@ -16,8 +16,9 @@ from allegro_lyric_sync.caption_out import FORMATS, CaptionBlock, build_blocks, 
 from allegro_lyric_sync.lyric_tracks import validate_track_lines
 from allegro_lyric_sync.pipeline import SyncOutcome, _check_cancel
 
-TRACK_KEYS = ('ja', 'romaji', 'zh', 'en')
-PATH_KEYS = ('media', 'lyrics', 'romaji', 'zh', 'en')
+_RULES = json.loads(Path(__file__).with_name("project_contract.json").read_text(encoding="utf-8"))
+TRACK_KEYS = tuple(_RULES["tracks"])
+PATH_KEYS = tuple(_RULES["paths"])
 
 
 def media_identity(path: str) -> dict[str, Any]:
@@ -123,7 +124,7 @@ def _stage_text(target: Path, content: str) -> Path:
 
 
 def save_project(project: LyricProject, target: Path) -> None:
-    payload = {'kind': 'allegro-lyric-project', 'version': 1, 'project': asdict(project)}
+    payload = {'kind': _RULES['kind'], 'version': _RULES['version'], 'project': asdict(project)}
     # Validate our own output before replacing a previously saved project.
     _decode_project(payload)
     content = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
@@ -145,9 +146,9 @@ def _contains_line_break(value: object) -> bool:
 
 
 def _decode_project(payload: Any) -> LyricProject:
-    if not isinstance(payload, dict) or payload.get('kind') not in ('allegro-lyric-project', 'pjsk-lyric-project'):
+    if not isinstance(payload, dict) or payload.get('kind') not in (_RULES['kind'], _RULES['legacy_kind']):
         raise ValueError('这不是歌词打轴工程文件，请选择 .lyric.json 或 .pjsk.json 文件')
-    if type(payload.get('version')) is not int or payload['version'] != 1:
+    if type(payload.get('version')) is not int or payload['version'] != _RULES['version']:
         raise ValueError('工程版本不受支持，请使用创建它的版本打开')
     raw = payload.get('project')
     if not isinstance(raw, dict):
@@ -169,7 +170,7 @@ def _decode_project(payload: Any) -> LyricProject:
                 raise ValueError('轨道必须是逐行文本')
         if any(not line.strip() for line in project.texts['ja']):
             raise ValueError('日文歌词不能包含空行')
-        if project.depth not in ('heavy', 'fast', 'auto', 'medium'):
+        if project.depth not in _RULES['depths']:
             raise ValueError('对齐深度无效')
         if not isinstance(project.outdir, str) or type(project.open_when_done) is not bool:
             raise ValueError('输出设置无效')
@@ -192,8 +193,7 @@ def _decode_project(payload: Any) -> LyricProject:
             for segment in segments:
                 if not isinstance(segment, dict) or not isinstance(segment.get('text'), str):
                     raise ValueError('时间轴文本无效')
-                if any(_contains_line_break(segment.get(k)) for k in
-                       ('text', 'pron', 'words', 'pron_segments', 'pron_segs')):
+                if any(_contains_line_break(segment.get(k)) for k in _RULES['single_line']):
                     raise ValueError('时间轴文本不能包含换行符')
                 start, end = segment.get('start'), segment.get('end')
                 if any(type(v) not in (int, float) or not math.isfinite(v) for v in (start, end)):

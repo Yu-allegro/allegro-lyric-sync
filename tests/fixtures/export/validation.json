@@ -1,0 +1,122 @@
+[
+  {
+    "name": "旧工程",
+    "path": "/kind",
+    "value": "pjsk-lyric-project",
+    "expect": "ok"
+  },
+  {
+    "name": "旧深度",
+    "path": "/project/depth",
+    "value": "medium",
+    "expect": "ok"
+  },
+  {
+    "name": "版本类型",
+    "path": "/version",
+    "value": true,
+    "expect": "reject"
+  },
+  {
+    "name": "未知标识",
+    "path": "/kind",
+    "value": "other",
+    "expect": "reject"
+  },
+  {
+    "name": "错误深度",
+    "path": "/project/depth",
+    "value": "invalid",
+    "expect": "reject"
+  },
+  {
+    "name": "重复格式",
+    "path": "/project/formats",
+    "value": [
+      "ass",
+      "ass"
+    ],
+    "expect": "reject"
+  },
+  {
+    "name": "未知轨道",
+    "path": "/project/tracks",
+    "value": "日x",
+    "expect": "reject"
+  },
+  {
+    "name": "缺少轨道字段",
+    "path": "/project/texts",
+    "value": {
+      "ja": [
+        "朝の色",
+        "青い{空}",
+        "また明日"
+      ]
+    },
+    "expect": "reject"
+  },
+  {
+    "name": "未知路径字段",
+    "path": "/project/paths",
+    "value": {
+      "media": "",
+      "lyrics": "",
+      "romaji": "",
+      "zh": "",
+      "en": "",
+      "extra": ""
+    },
+    "expect": "reject"
+  },
+  {
+    "name": "来源类型",
+    "path": "/project/aligned_media",
+    "value": [],
+    "expect": "reject"
+  },
+  {
+    "name": "负时间",
+    "path": "/project/outcome/segments/0/start",
+    "value": -1,
+    "expect": "reject"
+  },
+  {
+    "name": "倒序",
+    "path": "/project/outcome/segments/0/end",
+    "value": 0,
+    "expect": "reject"
+  },
+  {
+    "name": "跨行词",
+    "path": "/project/outcome/segments/0/words/0/word",
+    "value": "a\nb",
+    "expect": "reject"
+  },
+  {
+    "name": "原文变动",
+    "path": "/project/texts/ja/0",
+    "value": "別の歌",
+    "expect": "draft"
+  },
+  {
+    "name": "翻译行数",
+    "path": "/project/texts/zh",
+    "value": [
+      "一行"
+    ],
+    "expect": "draft"
+  },
+  {
+    "name": "空时间轴草稿",
+    "path": "/project/outcome",
+    "value": null,
+    "expect": "draft"
+  },
+  {
+    "name": "未选格式",
+    "path": "/project/formats",
+    "value": [],
+    "expect": "draft"
+  }
+]

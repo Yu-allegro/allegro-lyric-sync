@@ -2,7 +2,6 @@ use encoding_rs::{GBK, SHIFT_JIS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,6 +9,9 @@ use std::time::UNIX_EPOCH;
 use tempfile::NamedTempFile;
 
 mod render;
+mod validation;
+use validation::RULES;
+pub use validation::{decode_project_str, validate_project};
 use render::{single_line, CONTRACT};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -492,128 +494,6 @@ fn valid_format(fmt: &str) -> bool {
     CONTRACT.extensions.contains_key(fmt)
 }
 
-fn has_break(value: &Value) -> bool {
-    match value {
-        Value::String(s) => s.contains(['\n', '\r']),
-        Value::Array(items) => items.iter().any(has_break),
-        Value::Object(fields) => fields.values().any(has_break),
-        _ => false,
-    }
-}
-
-pub fn validate_project(project: &LyricProject) -> Result<(), String> {
-    if project
-        .texts
-        .ja
-        .iter()
-        .any(|line| line.contains('\n') || line.contains('\r') || line.trim().is_empty())
-    {
-        return Err("日文歌词不能包含空行或换行符".to_string());
-    }
-    for opt in [&project.texts.romaji, &project.texts.zh, &project.texts.en] {
-        if let Some(lines) = opt {
-            if lines.iter().any(|l| l.contains('\n') || l.contains('\r')) {
-                return Err("轨道必须是逐行文本".to_string());
-            }
-        }
-    }
-    if !matches!(
-        project.depth.as_str(),
-        "heavy" | "fast" | "auto" | "medium"
-    ) {
-        return Err("对齐深度无效".to_string());
-    }
-    if project.formats.iter().any(|f| !valid_format(f)) {
-        return Err("输出格式无效".to_string());
-    }
-    let uniq: HashSet<&str> = project.formats.iter().map(String::as_str).collect();
-    if uniq.len() != project.formats.len() {
-        return Err("输出格式重复".to_string());
-    }
-    parse_tracks(&project.tracks)?;
-
-    if let Some(outcome) = &project.outcome {
-        if outcome.segments.is_empty() {
-            return Err("时间轴为空".to_string());
-        }
-        let mut seg_texts = Vec::with_capacity(outcome.segments.len());
-        for seg in &outcome.segments {
-            let obj = seg.as_object().ok_or_else(|| "时间轴格式无效".to_string())?;
-            if ["text", "pron", "words", "pron_segments", "pron_segs"]
-                .iter().any(|key| obj.get(*key).is_some_and(has_break))
-            {
-                return Err("时间轴文本不能包含换行符".to_string());
-            }
-            let text = obj
-                .get("text")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "时间轴文本无效".to_string())?;
-            let start = obj
-                .get("start")
-                .and_then(|v| v.as_f64())
-                .ok_or_else(|| "时间轴含有无效时间".to_string())?;
-            let end = obj
-                .get("end")
-                .and_then(|v| v.as_f64())
-                .ok_or_else(|| "时间轴含有无效时间".to_string())?;
-            if !start.is_finite() || !end.is_finite() {
-                return Err("时间轴含有无效时间".to_string());
-            }
-            if !(0.0 <= start && start <= end) {
-                return Err("时间轴起止顺序无效".to_string());
-            }
-            if let Some(conf) = obj.get("confidence") {
-                if !conf.is_null() {
-                    let c = conf
-                        .as_f64()
-                        .ok_or_else(|| "置信度无效".to_string())?;
-                    if !c.is_finite() {
-                        return Err("置信度无效".to_string());
-                    }
-                }
-            }
-            if let Some(pron) = obj.get("pron") {
-                if !pron.is_null() {
-                    let pmap = pron
-                        .as_object()
-                        .ok_or_else(|| "时间轴读音格式无效".to_string())?;
-                    if !pmap.values().all(|v| v.is_string()) {
-                        return Err("时间轴读音格式无效".to_string());
-                    }
-                }
-            }
-            seg_texts.push(text.trim().to_string());
-        }
-        if lyric_digest(&seg_texts) != project.aligned_lyrics {
-            return Err("时间轴与来源歌词不一致".to_string());
-        }
-    }
-    Ok(())
-}
-
-pub fn decode_project_str(raw_json: &str) -> Result<LyricProject, String> {
-    let stripped = raw_json.strip_prefix('\u{FEFF}').unwrap_or(raw_json);
-    let parsed: Value = serde_json::from_str(stripped).map_err(|_| "工程内容损坏".to_string())?;
-    let obj = parsed
-        .as_object()
-        .ok_or_else(|| "这不是歌词打轴工程文件，请选择 .lyric.json 或 .pjsk.json 文件".to_string())?;
-    let kind = obj.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-    if kind != "allegro-lyric-project" && kind != "pjsk-lyric-project" {
-        return Err("这不是歌词打轴工程文件，请选择 .lyric.json 或 .pjsk.json 文件".to_string());
-    }
-    let version = obj.get("version").and_then(|v| v.as_i64());
-    if version != Some(1) {
-        return Err("工程版本不受支持，请使用创建它的版本打开".to_string());
-    }
-    let proj_val = obj
-        .get("project")
-        .ok_or_else(|| "工程内容损坏".to_string())?;
-    let project: LyricProject =
-        serde_json::from_value(proj_val.clone()).map_err(|_| "工程数据格式错误".to_string())?;
-    validate_project(&project)?;
-    Ok(project)
-}
-
 pub fn load_project(path: &Path) -> Result<LyricProject, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("读取工程失败: {e}"))?;
     decode_project_str(&raw)
@@ -642,8 +522,8 @@ pub(crate) fn write_atomic_utf8(target: &Path, content: &str) -> Result<(), Stri
 pub fn save_project(project: &LyricProject, target: &Path) -> Result<(), String> {
     validate_project(project)?;
     let wrapper = ProjectFile {
-        kind: "allegro-lyric-project".to_string(),
-        version: 1,
+        kind: RULES.kind.clone(),
+        version: RULES.version,
         project: project.clone(),
     };
     let content =
@@ -822,7 +702,7 @@ mod tests {
         assert_eq!(lrc_ts(59.999), "[01:00.00]");
         assert_eq!(lrc_ts(3599.999), "[60:00.00]");
         assert_eq!(ass_escape("A\r\nB\nC"), "A B C");
-        assert!(has_break(&serde_json::json!({"ja": [{"word": "a\rb"}]})));
+        assert!(validation::has_break(&serde_json::json!({"ja": [{"word": "a\rb"}]})));
         let id = serde_json::json!({"mtime_ns": 1765432100123456700_u64});
         let wire = web_identity(id.clone());
         assert!(wire["mtime_ns"].is_string());
@@ -886,6 +766,36 @@ mod tests {
 
     fn sample_project() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/export/sample.lyric.json")
+    }
+
+    #[test]
+    fn validation_contract() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/export/validation.json"
+        )).unwrap();
+        let original: Value = serde_json::from_str(&fs::read_to_string(sample_project()).unwrap()).unwrap();
+        let mut failures = Vec::new();
+        for case in cases {
+            let mut input = original.clone();
+            *input.pointer_mut(case["path"].as_str().unwrap()).unwrap() = case["value"].clone();
+            let actual = match decode_project_str(&format!("\u{feff}{input}")) {
+                Err(_) => "reject",
+                Ok(mut project) => {
+                    let dir = tempfile::tempdir().unwrap();
+                    project.outdir = dir.path().display().to_string();
+                    let path = dir.path().join("sample.lyric.json");
+                    save_project(&project, &path).unwrap();
+                    match export_project(&load_project(&path).unwrap()) {
+                        Ok(files) => { assert_eq!(files.len(), 5); "ok" }
+                        Err(_) => { assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1); "draft" }
+                    }
+                }
+            };
+            if case["expect"] != actual {
+                failures.push(format!("{}: {}", case["name"], actual));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]

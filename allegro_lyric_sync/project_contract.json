@@ -1,0 +1,31 @@
+{
+  "kind": "allegro-lyric-project",
+  "legacy_kind": "pjsk-lyric-project",
+  "version": 1,
+  "depths": [
+    "heavy",
+    "fast",
+    "auto",
+    "medium"
+  ],
+  "paths": [
+    "media",
+    "lyrics",
+    "romaji",
+    "zh",
+    "en"
+  ],
+  "tracks": [
+    "ja",
+    "romaji",
+    "zh",
+    "en"
+  ],
+  "single_line": [
+    "text",
+    "pron",
+    "words",
+    "pron_segments",
+    "pron_segs"
+  ]
+}
