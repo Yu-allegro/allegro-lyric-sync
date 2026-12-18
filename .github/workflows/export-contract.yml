@@ -25,4 +25,4 @@ jobs:
         run: node desktop/scripts/stage-python-src.mjs
       - name: Check native offline exports against the same fixtures
         working-directory: desktop/src-tauri
-        run: cargo test --locked --lib project_io::
+        run: "cargo test --locked --lib project_io::"
