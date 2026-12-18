@@ -135,6 +135,7 @@ export interface RuntimeInfo {
   modelPaths: Record<string, string>
   pythonPath: string
   repoRoot: string
+  mmsStatus: string
   envFileExists: boolean
   envFilePath: string
   envOverride: string
@@ -173,6 +174,7 @@ export interface StartAlignRequest {
   outdir: string
   spectralSnap: boolean
   qwenRescue: boolean
+  mmsEnabled: boolean
   autoExport: boolean
   openWhenDone: boolean
 }

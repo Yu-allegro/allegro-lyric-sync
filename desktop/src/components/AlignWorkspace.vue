@@ -54,9 +54,16 @@ const logScrollRef = ref<HTMLDivElement | null>(null)
 
 const depthOptions: Array<{ value: AlignDepth; title: string; desc: string }> = [
   { value: 'heavy', title: '完整深度（推荐）', desc: '分离人声 + OWSM 锚点 + 两遍音节细化' },
-  { value: 'auto', title: '自动路由', desc: '先快速初判，低置信自动升级完整栈' },
+  { value: 'auto', title: '自动路由', desc: '符合 MMS 条件时直接完整对齐，否则先快速初判' },
   { value: 'fast', title: '快速预览', desc: '不分离人声，适合快速试看节奏' },
 ]
+
+const mmsUnavailable = computed(() => {
+  if (!store.runtime) return '正在检测模型…'
+  if (store.runtime.mmsStatus === 'disabled') return '环境配置已关闭 MMS'
+  if (store.runtime.mmsStatus !== 'ready') return '未找到完整权重，请检查 .models/mms-karaoke'
+  return store.alignForm.depth === 'fast' ? '快速预览不使用 MMS' : ''
+})
 
 const trackOrder = ref<TrackKey[]>(['ja', 'romaji', 'zh', 'en'])
 const enabledTracks = computed(() => {
@@ -461,6 +468,18 @@ watch(
               />
               <span class="font-medium text-[var(--fg)]">低置信行自动启用 Qwen3 兜底对齐</span>
               <span class="text-[var(--fg-muted)]">（推荐开启，无模型时自动跳过）</span>
+            </label>
+            <label class="flex flex-wrap items-center gap-x-2 gap-y-1"
+              :class="mmsUnavailable || isRunning ? 'cursor-not-allowed text-[var(--fg-muted)]' : 'cursor-pointer'">
+              <input
+                type="checkbox"
+                :checked="!mmsUnavailable && store.alignForm.mmsEnabled"
+                :disabled="isRunning || !!mmsUnavailable"
+                class="accent-[var(--accent)]"
+                @change="store.alignForm.mmsEnabled = ($event.target as HTMLInputElement).checked"
+              />
+              <span class="font-medium">MMS 日文歌唱时间校准</span>
+              <span class="text-[var(--fg-muted)]">{{ mmsUnavailable || '已检测到模型 · 适用于含假名的歌词，需 CUDA' }}</span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer">
               <input

@@ -7,6 +7,7 @@ export interface AlignPreferences {
   outdir: string
   spectralSnap: boolean
   qwenRescue: boolean
+  mmsEnabled: boolean
   autoExport: boolean
   openWhenDone: boolean
 }
@@ -28,6 +29,7 @@ export const DEFAULT_ALIGN_PREFS: AlignPreferences = {
   outdir: '',
   spectralSnap: false,
   qwenRescue: true,
+  mmsEnabled: true,
   autoExport: true,
   openWhenDone: true,
 }
@@ -66,6 +68,7 @@ export function loadAlignPrefs(): AlignPreferences {
       outdir: typeof parsed.outdir === 'string' ? parsed.outdir : '',
       spectralSnap: typeof parsed.spectralSnap === 'boolean' ? parsed.spectralSnap : DEFAULT_ALIGN_PREFS.spectralSnap,
       qwenRescue: typeof parsed.qwenRescue === 'boolean' ? parsed.qwenRescue : DEFAULT_ALIGN_PREFS.qwenRescue,
+      mmsEnabled: typeof parsed.mmsEnabled === 'boolean' ? parsed.mmsEnabled : DEFAULT_ALIGN_PREFS.mmsEnabled,
       autoExport: typeof parsed.autoExport === 'boolean' ? parsed.autoExport : DEFAULT_ALIGN_PREFS.autoExport,
       openWhenDone: typeof parsed.openWhenDone === 'boolean' ? parsed.openWhenDone : DEFAULT_ALIGN_PREFS.openWhenDone,
     }

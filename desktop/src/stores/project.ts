@@ -168,6 +168,7 @@ export const useProjectStore = defineStore('project', () => {
     outdir: savedPrefs.outdir,
     spectralSnap: savedPrefs.spectralSnap,
     qwenRescue: savedPrefs.qwenRescue,
+    mmsEnabled: savedPrefs.mmsEnabled,
     autoExport: savedPrefs.autoExport,
     openWhenDone: savedPrefs.openWhenDone,
   })
@@ -204,6 +205,7 @@ export const useProjectStore = defineStore('project', () => {
       alignForm.value.outdir,
       alignForm.value.spectralSnap,
       alignForm.value.qwenRescue,
+      alignForm.value.mmsEnabled,
       alignForm.value.autoExport,
       alignForm.value.openWhenDone,
     ],
@@ -215,6 +217,7 @@ export const useProjectStore = defineStore('project', () => {
         outdir: alignForm.value.outdir,
         spectralSnap: alignForm.value.spectralSnap,
         qwenRescue: alignForm.value.qwenRescue,
+        mmsEnabled: alignForm.value.mmsEnabled,
         autoExport: alignForm.value.autoExport,
         openWhenDone: alignForm.value.openWhenDone,
       })
@@ -1070,6 +1073,8 @@ export const useProjectStore = defineStore('project', () => {
         outdir: alignForm.value.outdir,
         spectralSnap: alignForm.value.spectralSnap,
         qwenRescue: alignForm.value.qwenRescue,
+        mmsEnabled: alignForm.value.mmsEnabled && runtime.value?.mmsStatus === 'ready'
+          && alignForm.value.depth !== 'fast',
         autoExport: alignForm.value.autoExport,
         openWhenDone: alignForm.value.openWhenDone,
       })

@@ -386,6 +386,7 @@ class LyricSyncPipeline:
         with_melody: bool = True,
         spectral_snap: bool = False,
         qwen_rescue: bool = True,
+        mms_enabled: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         """미디어 파일(영상/오디오) + 가사 줄 → 정렬 결과.
@@ -428,7 +429,7 @@ class LyricSyncPipeline:
             min_depth=min_depth,
             with_melody=with_melody,
             spectral_snap=spectral_snap,
-            qwen_rescue=qwen_rescue,
+            qwen_rescue=qwen_rescue, mms_enabled=mms_enabled,
             cancel_check=cancel_check,
         )
 
@@ -442,6 +443,7 @@ class LyricSyncPipeline:
         with_melody: bool = True,
         spectral_snap: bool = False,
         qwen_rescue: bool = True,
+        mms_enabled: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         """이미 로드된 ``AudioData`` + ``LyricLine`` 목록 → 정렬 결과."""
@@ -451,7 +453,7 @@ class LyricSyncPipeline:
             return self._sync_audio(
                 audio, lyric_lines, language, min_depth=min_depth,
                 with_melody=with_melody, spectral_snap=spectral_snap,
-                qwen_rescue=qwen_rescue,
+                qwen_rescue=qwen_rescue, mms_enabled=mms_enabled,
                 cancel_check=cancel_check,
             )
         finally:
@@ -462,6 +464,7 @@ class LyricSyncPipeline:
         *, min_depth: str | None = None, with_melody: bool = True,
         spectral_snap: bool = False,
         qwen_rescue: bool = True,
+        mms_enabled: bool = True,
         cancel_check: Callable[[], bool] | None = None,
     ) -> SyncOutcome:
         from allegro_lyric_sync.memory import release_models
@@ -475,7 +478,8 @@ class LyricSyncPipeline:
         from allegro_lyric_sync.alignment.factory import EngineFactory
 
         # Forced deep runs never use the preview alignment or its score.
-        want_deep = min_depth in (_DEPTH_MEDIUM, _DEPTH_HEAVY) or _use_mms(lang, lyric_lines, min_depth)
+        use_mms = mms_enabled and _use_mms(lang, lyric_lines, min_depth)
+        want_deep = min_depth in (_DEPTH_MEDIUM, _DEPTH_HEAVY) or use_mms
         score = None
         if not want_deep:
             self.progress("preview", 16, "快速对齐")
@@ -528,7 +532,7 @@ class LyricSyncPipeline:
         logger.info("已释放分离阶段的模型和缓存")
 
         deep = self._run_deep_stage(
-            audio, sep_result, lyric_lines, lang, depth, cancel_check=cancel_check
+            audio, sep_result, lyric_lines, lang, depth, use_mms=use_mms, cancel_check=cancel_check
         )
 
         # heavy 승급 판정 — medium 결과에 좌초 시그니처가 남을 때만, 개선될 때만 채택
@@ -555,7 +559,7 @@ class LyricSyncPipeline:
 
         return self._finish(
             deep["results"], deep["pron_data"], depth, deep["engine"], audio, lang, routing,
-            mms_anchors=deep.get("mms_anchors"),
+            mms_anchors=deep.get("mms_anchors") if use_mms else None,
             with_melody=with_melody, vocals=sep_result.vocals,
             spectral_snap=spectral_snap,
             qwen_rescue=qwen_rescue,
@@ -571,6 +575,7 @@ class LyricSyncPipeline:
         lang: str,
         depth: str,
         *,
+        use_mms: bool = False,
         cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """분리 스템 위에서 owsm 앵커로 정렬한 뒤 omniASR 2패스로 음절 타이밍을 잡는다.
@@ -603,7 +608,7 @@ class LyricSyncPipeline:
             )
         results = anchor.align(vocals, lyric_lines, language=lang)
         mms_anchors = None
-        if depth == _DEPTH_HEAVY and _use_mms(lang, lyric_lines, depth):
+        if depth == _DEPTH_HEAVY and use_mms:
             mms_anchors = [round(r.start_time * 1000) for r in results]
         _check_cancel(cancel_check)
 
@@ -846,11 +851,13 @@ class LyricSyncPipeline:
 
                 release_models()
                 self.progress("mms", 85, "MMS 日文歌唱时间校准")
+                logger.info("MMS 日文歌唱时间校准")
                 segments = refine(
                     segments, vocals, mms_anchors, _mms_directory(),
                     _ffmpeg_executable(), lambda: _check_cancel(cancel_check),
                 )
                 routing["mms_karaoke"] = "applied"
+                logger.info("MMS 校准完成")
             except SyncCancelled:
                 raise
             except Exception as exc:

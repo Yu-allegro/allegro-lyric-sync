@@ -61,11 +61,12 @@ def test_isolated_success_preserves_result_and_logs(child_script, caplog):
         'request = json.loads((work/"request.json").read_text(encoding="utf-8"))\n'
         'assert request["lyric_texts"] == ["歌"]\n'
         'assert request["min_depth"] == "heavy"\n'
+        'assert request["mms_enabled"] is False\n'
         'print("WARNING 测试日志", flush=True)\n'
         f'(work/"response.json").write_text({result!r}, encoding="utf-8")\n'
     )
     with caplog.at_level(logging.INFO):
-        actual = job_process.sync_file_isolated('song.mp4', ['歌'], min_depth='heavy')
+        actual = job_process.sync_file_isolated('song.mp4', ['歌'], min_depth='heavy', mms_enabled=False)
     assert actual == expected
     assert any(r.levelno == logging.WARNING and r.message == '测试日志' for r in caplog.records)
 

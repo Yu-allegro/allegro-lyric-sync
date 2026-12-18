@@ -45,6 +45,7 @@ describe('preferences persistence', () => {
       outdir: 'D:/subs',
       spectralSnap: true,
       qwenRescue: false,
+      mmsEnabled: false,
       autoExport: false,
       openWhenDone: false,
     })
@@ -55,9 +56,15 @@ describe('preferences persistence', () => {
       outdir: 'D:/subs',
       spectralSnap: true,
       qwenRescue: false,
+      mmsEnabled: false,
       autoExport: false,
       openWhenDone: false,
     })
+  })
+
+  it('enables MMS for existing preferences without changing Qwen', () => {
+    localStorage.setItem('allegro.alignPrefs.v1', '{"qwenRescue":false}')
+    expect(loadAlignPrefs()).toMatchObject({ mmsEnabled: true, qwenRescue: false })
   })
 
   it('deduplicates, caps at 6, and removes recent projects', () => {

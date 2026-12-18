@@ -32,6 +32,7 @@ const STAGE_HINTS: &[(&str, &str, u8)] = &[
     ("细化音节时间", "omniASR 细化音节", 70),
     ("warm model reuse", "omniASR 细化音节", 70),
     ("Qwen3", "Qwen3 低置信兜底", 82),
+    ("MMS 日文歌唱时间校准", "MMS 日文歌唱时间校准", 85),
     ("声谱吸附", "字级声谱吸附", 88),
     ("문장 끝 꼬리", "修正句尾", 91),
     ("멜로디 주석", "分析音高与调性", 95),
@@ -54,6 +55,7 @@ pub struct DesktopSettings {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInfo {
     pub model_paths: BTreeMap<String, String>,
+    pub mms_status: String,
     pub python_path: String,
     pub repo_root: String,
     pub env_file_exists: bool,
@@ -100,6 +102,8 @@ pub struct StartAlignRequest {
     pub spectral_snap: bool,
     #[serde(default = "default_true")]
     pub qwen_rescue: bool,
+    #[serde(default = "default_true")]
+    pub mms_enabled: bool,
     #[serde(default = "default_true")]
     pub auto_export: bool,
     #[serde(default = "default_true")]
@@ -470,6 +474,34 @@ fn check_ffmpeg_available(ffmpeg_cmd: &str) -> bool {
     }
 }
 
+fn mms_status(root: &Path, env_file: Option<&Path>, override_dir: Option<String>) -> &'static str {
+    let configured = override_dir.or_else(|| {
+        env_file.into_iter().chain([root.join(".env").as_path()]).find_map(|file| {
+            fs::read_to_string(file).ok()?.lines().rev().find_map(|line| {
+                let (name, value) = line.trim().trim_start_matches("export ").split_once('=')?;
+                (name.trim() == "ALLEGRO_MMS_MODEL_DIR").then(|| {
+                    value.split(" #").next().unwrap_or_default().trim()
+                        .trim_matches(['"', '\'']).to_owned()
+                })
+            })
+        })
+    });
+    let complete = |dir: &Path| {
+        ["config.json", "vocab.json", "model.safetensors"].iter().all(|f| dir.join(f).is_file())
+    };
+    let path = configured.as_deref().unwrap_or_default().trim();
+    if path.eq_ignore_ascii_case("off") || path == "0" {
+        return "disabled";
+    }
+    let found = if path.is_empty() {
+        env_file.and_then(Path::parent).into_iter().chain([root])
+            .any(|base| complete(&base.join(".models/mms-karaoke")))
+    } else {
+        complete(&root.join(path))
+    };
+    if found { "ready" } else { "missing" }
+}
+
 fn managed_ffmpeg(python: &Path) -> Option<PathBuf> {
     let scripts = python.parent()?;
     let binary = scripts.join("ffmpeg.exe");
@@ -503,6 +535,10 @@ pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -
     let ready = python_opt.is_some() && repo_root.is_some() && ffmpeg_ok;
     RuntimeInfo {
         model_paths: settings.model_paths.clone(),
+        mms_status: repo_root.as_deref().map_or("missing", |root| {
+            mms_status(root, env_file.as_deref(), settings.model_paths.get("mms").cloned()
+                .or_else(|| std::env::var("ALLEGRO_MMS_MODEL_DIR").ok()))
+        }).to_owned(),
         python_path: python_opt
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -809,6 +845,7 @@ pub fn start_align_impl(
         "vocal_preview": true,
         "spectral_snap": req.spectral_snap,
         "qwen_rescue": req.qwen_rescue,
+        "mms_enabled": req.mms_enabled,
     });
     fs::write(
         &request_path,
@@ -1408,6 +1445,7 @@ mod tests {
             "INFO OWSM 对齐歌词 41 行",
             "INFO 细化音节时间...",
             "INFO Qwen3 兜底 2 行",
+            "INFO MMS 日文歌唱时间校准",
             "INFO 멜로디 주석 완료",
         ];
         let mut prev = 0;
@@ -1416,6 +1454,39 @@ mod tests {
             assert!(pct > prev, "expected {pct} > {prev} for {line}");
             prev = pct;
         }
+    }
+
+    #[test]
+    fn mms_files_and_overrides() {
+        let tmp = Builder::new().tempdir().unwrap();
+        let root = tmp.path();
+        let env = root.join("desktop/.env");
+        let model = env.parent().unwrap().join(".models/mms-karaoke");
+        fs::create_dir_all(&model).unwrap();
+        for name in ["config.json", "vocab.json"] {
+            fs::write(model.join(name), "").unwrap();
+        }
+        assert_eq!(mms_status(root, Some(&env), None), "missing");
+        fs::write(model.join("model.safetensors"), "").unwrap();
+        assert_eq!(mms_status(root, Some(&env), None), "ready");
+        fs::write(&env, "ALLEGRO_MMS_MODEL_DIR=off").unwrap();
+        assert_eq!(mms_status(root, Some(&env), None), "disabled");
+        assert_eq!(mms_status(root, Some(&env), Some("bad".into())), "missing");
+        assert_eq!(mms_status(root, Some(&env), Some("desktop/.models/mms-karaoke".into())), "ready");
+    }
+
+    #[test]
+    fn mms_request_defaults_on_and_accepts_opt_out() {
+        let mut payload = serde_json::json!({
+            "mediaPath": "song.wav", "lyricsPath": "lyrics.txt", "depth": "auto",
+            "tracks": "日", "formats": ["srt"]
+        });
+        let legacy: StartAlignRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert!(legacy.mms_enabled);
+        payload["mmsEnabled"] = false.into();
+        let request: StartAlignRequest = serde_json::from_value(payload).unwrap();
+        assert!(!request.mms_enabled);
+        assert!(request.qwen_rescue);
     }
 
     #[test]

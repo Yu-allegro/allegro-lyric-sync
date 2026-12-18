@@ -267,3 +267,39 @@ def test_party_rejects_unrelated_kana():
     from allegro_lyric_sync.word_projection import project_kana_segs_to_words
 
     assert project_kana_segs_to_words("Party", [dict(text="パンダ", start=0, end=1)], 0, 1) is None
+
+
+@pytest.mark.parametrize("depth, expected", [(None, "fast"), ("heavy", "heavy")])
+def test_mms_opt_out_from_file(monkeypatch, tmp_path, depth, expected):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from allegro_lyric_sync import pipeline
+
+    media = tmp_path / "song.wav"
+    media.touch()
+    settings = SimpleNamespace(audio=SimpleNamespace(temp_dir=tmp_path),
+                               alignment=SimpleNamespace(language="ja"))
+    runner = pipeline.LyricSyncPipeline(settings)
+    monkeypatch.setattr(pipeline, "_mms_directory", lambda: tmp_path)
+    monkeypatch.setattr(pipeline, "_ensure_readable_audio", lambda *a: (media, None))
+    monkeypatch.setattr("allegro_lyric_sync.audio.loader.AudioLoader.load", lambda *a: object())
+    monkeypatch.setattr("allegro_lyric_sync.memory.release_models", lambda: None)
+    preview = Mock()
+    preview.align.return_value = [SimpleNamespace(confidence=0.99)]
+    monkeypatch.setattr("allegro_lyric_sync.alignment.factory.EngineFactory.get_engine",
+                        lambda *a: preview)
+    monkeypatch.setattr("allegro_lyric_sync.audio.separator.get_shared_separator", Mock())
+    deep = Mock(return_value=dict(results=[], pron_data={}, engine=object(), mms_anchors=[0]))
+    monkeypatch.setattr(runner, "_run_deep_stage", deep)
+    finish = Mock()
+    monkeypatch.setattr(runner, "_finish", finish)
+    runner.sync_file(media, ["あ"], min_depth=depth, mms_enabled=False)
+    assert finish.call_args.args[2] == expected
+    assert finish.call_args.kwargs.get("mms_anchors") is None
+    if depth == "heavy":
+        assert deep.call_args.kwargs["use_mms"] is False
+        preview.align.assert_not_called()
+    else:
+        deep.assert_not_called()
+        preview.align.assert_called_once()

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import sys
 import threading
@@ -40,7 +41,7 @@ from allegro_lyric_sync.lyric_tracks import (  # noqa: E402
     read_track_lines,
     validate_track_lines,
 )
-from allegro_lyric_sync.pipeline import SyncCancelled  # noqa: E402
+from allegro_lyric_sync.pipeline import SyncCancelled, _mms_directory  # noqa: E402
 from allegro_lyric_sync.project_actions import ProjectActions  # noqa: E402
 from allegro_lyric_sync.project_view import ProjectPreview  # noqa: E402
 from allegro_lyric_sync.timeline_view import TimelinePanel  # noqa: E402
@@ -79,6 +80,7 @@ STAGE_HINTS: list[tuple[str, str, int]] = [
     ("VAD:", "分析人声区间", 55),
     ("细化音节时间", "细化音节时间", 70),
     ("warm model reuse", "对齐歌词", 70),
+    ("MMS 日文歌唱时间校准", "MMS 日文歌唱时间校准", 78),
     ("문장 끝 꼬리", "修正句尾", 80),
     ("멜로디 주석", "分析音高", 92),
 ]
@@ -146,6 +148,8 @@ class App(ProjectActions):
         self.open_when_done = BooleanVar(value=True)
         self.spectral_snap = BooleanVar(value=False)
         self.qwen_rescue = BooleanVar(value=True)
+        self.mms_enabled = BooleanVar(value=True)
+        self.mms_unavailable = BooleanVar(value=False)
 
         self._build()
         self.dragdrop_enabled = self._setup_dragdrop()
@@ -330,6 +334,9 @@ class App(ProjectActions):
             style="Option.TCheckbutton", cursor="hand2",
         )
         self.qwen_rescue_check.pack(anchor="w", pady=(SPACE["xs"], 0))
+        self.mms_check = ttk.Checkbutton(opt.body, style="Option.TCheckbutton")
+        self.mms_check.pack(anchor="w", pady=(SPACE["xs"], 0))
+        self._sync_mms_check()
 
         # 操作、真实阶段进度、日志
         act = ttk.Frame(outer, style="Page.TFrame")
@@ -407,6 +414,22 @@ class App(ProjectActions):
     def _sync_depth_hint(self) -> None:
         label = self.depth_combo.get()
         self.depth_hint.configure(text=self._depth_desc.get(label, ""))
+        if hasattr(self, "mms_check"):
+            self._sync_mms_check()
+
+    def _sync_mms_check(self, enabled: bool = True) -> None:
+        reason = ""
+        if self._depth_by_label.get(self.depth_combo.get()) == "fast":
+            reason = "快速模式跳过"
+        elif os.getenv("ALLEGRO_MMS_MODEL_DIR", "").strip().lower() in {"off", "0"}:
+            reason = "环境配置已关闭"
+        elif not _mms_directory():
+            reason = "未找到完整权重"
+        self.mms_check.configure(
+            text=f"MMS 日文歌唱时间校准（{reason or '已检测到模型，需 CUDA'}）",
+            variable=self.mms_unavailable if reason else self.mms_enabled,
+        )
+        self.mms_check.state(["!disabled" if enabled and not reason else "disabled"])
 
     def _set_status(self, text: str, state: str = "idle") -> None:
         palette = {
@@ -430,6 +453,7 @@ class App(ProjectActions):
         self.open_when_done_check.state([state])
         self.spectral_snap_check.state([state])
         self.qwen_rescue_check.state([state])
+        self._sync_mms_check(enabled)
         for chip in self.format_chips:
             chip.configure(
                 state="normal" if enabled else "disabled",
@@ -710,6 +734,7 @@ class App(ProjectActions):
             "formats": [k for k, v in self.fmt_vars.items() if v.get()],
             "spectral_snap": bool(self.spectral_snap.get()),
             "qwen_rescue": bool(self.qwen_rescue.get()),
+            "mms_enabled": bool(self.mms_enabled.get()),
             "project": self.project.clone(),
         }
         self.worker = threading.Thread(target=self._run_worker, args=(args,), daemon=True)
@@ -804,6 +829,7 @@ class App(ProjectActions):
                 with_melody=True,
                 spectral_snap=bool(a.get("spectral_snap", False)),
                 qwen_rescue=bool(a.get("qwen_rescue", True)),
+                mms_enabled=bool(a.get("mms_enabled", True)),
                 cancel_check=self.cancel.is_set,
                 force_cancel_check=force_cancel.is_set if force_cancel is not None else None,
             )
