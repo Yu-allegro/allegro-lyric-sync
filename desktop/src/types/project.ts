@@ -1,3 +1,5 @@
+import { extensions } from '../../../allegro_lyric_sync/subtitle_contract.json'
+
 export type TrackKey = 'ja' | 'romaji' | 'zh' | 'en'
 export type ExportFormatKey = 'srt' | 'ass' | 'kass' | 'lrc' | 'json'
 
@@ -105,11 +107,11 @@ export const TRACK_OPTIONS: Array<{ key: TrackKey; char: string; label: string }
 ]
 
 export const FORMAT_OPTIONS: Array<{ key: ExportFormatKey; label: string; ext: string; hint: string }> = [
-  { key: 'srt', label: 'SRT 字幕', ext: '.srt', hint: '剪映 / PR / 通用播放器' },
-  { key: 'ass', label: 'ASS 字幕', ext: '.ass', hint: '带样式的多轨合块字幕' },
-  { key: 'kass', label: '卡拉 OK 走字', ext: '.karaoke.ass', hint: '含逐字扫色标签（\\kf）' },
-  { key: 'lrc', label: 'LRC 歌词', ext: '.lrc', hint: '音乐播放器逐行歌词' },
-  { key: 'json', label: 'JSON 数据', ext: '.json', hint: '含逐字毫秒时间与元信息' },
+  { key: 'srt', label: 'SRT 字幕', ext: '.' + extensions.srt, hint: '剪映 / PR / 通用播放器' },
+  { key: 'ass', label: 'ASS 字幕', ext: '.' + extensions.ass, hint: '带样式的多轨合块字幕' },
+  { key: 'kass', label: '卡拉 OK 走字', ext: '.' + extensions.kass, hint: '含逐字扫色标签（\\kf）' },
+  { key: 'lrc', label: 'LRC 歌词', ext: '.' + extensions.lrc, hint: '音乐播放器逐行歌词' },
+  { key: 'json', label: 'JSON 数据', ext: '.' + extensions.json, hint: '含逐字毫秒时间与元信息' },
 ]
 
 export type AlignDepth = 'heavy' | 'auto' | 'fast'

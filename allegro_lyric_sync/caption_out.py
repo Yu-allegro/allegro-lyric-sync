@@ -259,27 +259,19 @@ def _format_kf_spans(
     return "".join(parts)
 
 
-def to_ass(blocks: list[CaptionBlock], want: Iterable[str], font: str = "Noto Sans CJK SC") -> str:
+_CONTRACT = json.loads(Path(__file__).with_name("subtitle_contract.json").read_text(encoding="utf-8"))
+_DEFAULT_FONT = _CONTRACT["font"]
+
+
+def _ass_header(style: str, font: str) -> str:
+    template = "\n".join(_CONTRACT["header"]) + "\n"
+    return template.replace("{colors}", _CONTRACT["colors"][style]).replace("{font}", _single_line(font))
+
+
+def to_ass(blocks: list[CaptionBlock], want: Iterable[str], font: str = _DEFAULT_FONT) -> str:
     """ASS — 全部塞进一个 Dialogue（行内 ``\\N``），这样剪映/播放器当成一个块处理。"""
     want = list(want)
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 1920\n"
-        "PlayResY: 1080\n"
-        "WrapStyle: 0\n"
-        "ScaledBorderAndShadow: yes\n"
-        "\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font},54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,"
-        "0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1\n"
-        "\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
+    header = _ass_header("ass", font)
     lines = [header]
     for b in blocks:
         body = b.lines(want)
@@ -294,29 +286,12 @@ def to_karaoke_ass(
     blocks: list[CaptionBlock],
     want: Iterable[str],
     outcome: Any = None,
-    font: str = "Noto Sans CJK SC",
+    font: str = _DEFAULT_FONT,
 ) -> str:
     """ASS 卡拉 OK 走字导出（``\\kf`` 扫色标签，可直接进 Aegisub 精调/预览）。"""
     want = list(want)
     segments = _extract_segments(outcome)
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 1920\n"
-        "PlayResY: 1080\n"
-        "WrapStyle: 0\n"
-        "ScaledBorderAndShadow: yes\n"
-        "\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font},54,&H0066E0FF,&H00FFFFFF,&H00000000,&H80000000,"
-        "0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1\n"
-        "\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
+    header = _ass_header("kass", font)
     lines = [header]
     for i, b in enumerate(blocks):
         seg = segments[i] if i < len(segments) and isinstance(segments[i], dict) else {}
@@ -393,22 +368,10 @@ def to_json(blocks: list[CaptionBlock], outcome: Any = None) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
-FORMATS = {
-    "srt": (to_srt, "srt"),
-    "ass": (to_ass, "ass"),
-    "kass": (to_karaoke_ass, "karaoke.ass"),
-    "lrc": (to_lrc, "lrc"),
-    "json": (to_json, "json"),
-}
-
-# 「日罗中英」—— 用户的实际产出契约
-DEFAULT_TRACKS = ("ja", "romaji", "zh", "en")
-TRACK_ALIASES = {
-    "j": "ja", "jp": "ja", "ja": "ja", "原": "ja", "日": "ja",
-    "r": "romaji", "ro": "romaji", "romaji": "romaji", "罗": "romaji",
-    "z": "zh", "cn": "zh", "zh": "zh", "中": "zh",
-    "e": "en", "en": "en", "英": "en",
-}
+_RENDERERS = {"srt": to_srt, "ass": to_ass, "kass": to_karaoke_ass, "lrc": to_lrc, "json": to_json}
+FORMATS = {key: (_RENDERERS[key], ext) for key, ext in _CONTRACT["extensions"].items()}
+DEFAULT_TRACKS = tuple(_CONTRACT["tracks"])
+TRACK_ALIASES = _CONTRACT["aliases"]
 
 
 def parse_tracks(spec: str | None) -> tuple[str, ...]:

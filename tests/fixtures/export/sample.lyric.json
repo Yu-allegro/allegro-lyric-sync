@@ -1,0 +1,111 @@
+{
+  "kind": "allegro-lyric-project",
+  "version": 1,
+  "project": {
+    "paths": {
+      "media": "",
+      "lyrics": "",
+      "romaji": "",
+      "zh": "",
+      "en": ""
+    },
+    "texts": {
+      "ja": [
+        "朝の色",
+        "青い{空}",
+        "また明日"
+      ],
+      "romaji": null,
+      "zh": [
+        "晨色",
+        "蓝天",
+        "明天见"
+      ],
+      "en": [
+        "Morning",
+        "Blue {sky}",
+        "See you tomorrow"
+      ]
+    },
+    "tracks": "日罗中英",
+    "formats": [
+      "srt",
+      "ass",
+      "kass",
+      "lrc",
+      "json"
+    ],
+    "depth": "heavy",
+    "outdir": "",
+    "open_when_done": false,
+    "outcome": {
+      "segments": [
+        {
+          "text": "朝の色",
+          "start": 0.125,
+          "end": 2.0,
+          "confidence": 0.9,
+          "pron": {
+            "romaji": "asa no iro"
+          },
+          "words": [
+            {
+              "word": "朝",
+              "start": 0.125,
+              "end": 0.7
+            },
+            {
+              "word": "の色",
+              "start": 0.8,
+              "end": 2.0
+            }
+          ],
+          "pron_segs": {
+            "romaji": [
+              {
+                "text": "asa ",
+                "start": 0.125,
+                "end": 0.7
+              },
+              {
+                "text": "no iro",
+                "start": 0.8,
+                "end": 2.0
+              }
+            ]
+          }
+        },
+        {
+          "text": "青い{空}",
+          "start": 59.999,
+          "end": 61.125,
+          "pron": {
+            "romaji": "aoi sora"
+          }
+        },
+        {
+          "text": "また明日",
+          "start": 3599.999,
+          "end": 3601.0,
+          "pron": {
+            "romaji": "mata ashita"
+          }
+        }
+      ],
+      "depth": "heavy",
+      "engine": "fixture",
+      "alignment_text": "fixture",
+      "quality_score": null,
+      "key": null,
+      "tempo": null,
+      "vad_regions": null,
+      "routing": {
+        "route": "heavy"
+      }
+    },
+    "aligned_media": {
+      "path": ""
+    },
+    "aligned_lyrics": "4b97a18d80eb426e24de64a07d6a27f7e1aee82755b0bdeca5e5206d7f7563c3"
+  }
+}

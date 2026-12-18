@@ -1,0 +1,53 @@
+"""Shared snapshots for the CLI and native offline exporter, without model dependencies."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from allegro_lyric_sync.project import export_project, load_project, save_project
+
+FIXTURES = Path(__file__).parent / "fixtures" / "export"
+SAMPLE = FIXTURES / "sample.lyric.json"
+
+
+class ExportContract(unittest.TestCase):
+    def test_saved_project_and_exports(self):
+        cases = json.loads((FIXTURES / "expected.json").read_text(encoding="utf8"))
+        self.assertTrue(cases)
+        for case in cases:
+            with self.subTest(tracks=case["tracks"]), tempfile.TemporaryDirectory() as tmp:
+                project = load_project(SAMPLE)
+                project.tracks = case["tracks"]
+                project.texts["romaji"] = case["romaji"]
+                project.outdir = tmp
+                path = Path(tmp) / "roundtrip.lyric.json"
+                save_project(project, path)
+                restored = load_project(path)
+                self.assertEqual(project, restored)
+                files = export_project(restored)
+                self.assertEqual({f.name for f in files}, set(case["files"]))
+                for file in files:
+                    expected = case["files"][file.name]
+                    if file.suffix == ".json":
+                        self.assertEqual(json.loads(file.read_bytes()), json.loads(expected))
+                    else:
+                        self.assertEqual(file.read_bytes(), expected.replace("\n", os.linesep).encode())
+
+    def test_export_needs_no_ml_or_gui(self):
+        code = """
+import sys
+from pathlib import Path
+from allegro_lyric_sync.project import export_project, load_project
+p = load_project(Path(sys.argv[1]))
+p.outdir = sys.argv[2]
+assert len(export_project(p)) == 5
+assert not {'torch', 'tkinter', 'allegro_lyric_sync.gui'}.intersection(sys.modules)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(
+                [sys.executable, "-S", "-c", code, str(SAMPLE.resolve()), tmp],
+                cwd=Path(__file__).resolve().parents[1], check=True, timeout=20,
+            )

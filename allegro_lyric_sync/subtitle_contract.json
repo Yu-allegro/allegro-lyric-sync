@@ -1,0 +1,53 @@
+{
+  "tracks": [
+    "ja",
+    "romaji",
+    "zh",
+    "en"
+  ],
+  "aliases": {
+    "j": "ja",
+    "jp": "ja",
+    "ja": "ja",
+    "原": "ja",
+    "日": "ja",
+    "r": "romaji",
+    "ro": "romaji",
+    "romaji": "romaji",
+    "罗": "romaji",
+    "z": "zh",
+    "cn": "zh",
+    "zh": "zh",
+    "中": "zh",
+    "e": "en",
+    "en": "en",
+    "英": "en"
+  },
+  "extensions": {
+    "srt": "srt",
+    "ass": "ass",
+    "kass": "karaoke.ass",
+    "lrc": "lrc",
+    "json": "json"
+  },
+  "font": "Noto Sans CJK SC",
+  "colors": {
+    "ass": "&H00FFFFFF,&H000000FF",
+    "kass": "&H0066E0FF,&H00FFFFFF"
+  },
+  "header": [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    "PlayResX: 1920",
+    "PlayResY: 1080",
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    "Style: Default,{font},54,{colors},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1",
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+  ]
+}

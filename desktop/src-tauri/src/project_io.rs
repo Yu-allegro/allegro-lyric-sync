@@ -2,14 +2,15 @@ use encoding_rs::{GBK, SHIFT_JIS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tempfile::NamedTempFile;
 
-pub const DEFAULT_TRACKS: [&str; 4] = ["ja", "romaji", "zh", "en"];
+mod render;
+use render::{single_line, CONTRACT};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectPaths {
@@ -390,30 +391,11 @@ pub fn read_track_lines(path: &Path) -> Result<Vec<String>, String> {
 
 pub fn parse_tracks(spec: &str) -> Result<Vec<String>, String> {
     if spec.is_empty() {
-        return Ok(DEFAULT_TRACKS.iter().map(|s| (*s).to_string()).collect());
+        return Ok(CONTRACT.tracks.clone());
     }
-    let aliases: HashMap<&'static str, &'static str> = HashMap::from([
-        ("j", "ja"),
-        ("jp", "ja"),
-        ("ja", "ja"),
-        ("原", "ja"),
-        ("日", "ja"),
-        ("r", "romaji"),
-        ("ro", "romaji"),
-        ("romaji", "romaji"),
-        ("罗", "romaji"),
-        ("z", "zh"),
-        ("cn", "zh"),
-        ("zh", "zh"),
-        ("中", "zh"),
-        ("e", "en"),
-        ("en", "en"),
-        ("英", "en"),
-    ]);
-
-    let mut multi: Vec<&str> = aliases.keys().copied().filter(|k| k.chars().count() > 1).collect();
-    multi.sort_by(|a, b| b.len().cmp(&a.len()));
-    let single: Vec<&str> = aliases.keys().copied().filter(|k| k.chars().count() == 1).collect();
+    let aliases = &CONTRACT.aliases;
+    let mut keys: Vec<&str> = aliases.keys().map(String::as_str).collect();
+    keys.sort_by_key(|key| std::cmp::Reverse(key.len()));
 
     let mut out: Vec<String> = Vec::new();
     for chunk in spec.split(|c: char| {
@@ -431,9 +413,7 @@ pub fn parse_tracks(spec: &str) -> Result<Vec<String>, String> {
         let mut pos = 0;
         while pos < lower.len() {
             let rest = &lower[pos..];
-            let matched = multi
-                .iter()
-                .chain(single.iter())
+            let matched = keys.iter()
                 .find(|&&alias| rest.starts_with(alias));
             match matched {
                 Some(&alias) => {
@@ -444,7 +424,7 @@ pub fn parse_tracks(spec: &str) -> Result<Vec<String>, String> {
                     pos += alias.len();
                 }
                 None => {
-                    let bad = &chunk[pos.min(chunk.len())..];
+                    let bad = rest;
                     return Err(format!(
                         "未知轨道: {:?}（可用: ja/romaji/zh/en 或 日/罗/中/英）",
                         bad
@@ -509,18 +489,7 @@ pub fn reuse_error(project: &LyricProject) -> String {
 }
 
 fn valid_format(fmt: &str) -> bool {
-    matches!(fmt, "srt" | "ass" | "kass" | "lrc" | "json")
-}
-
-fn format_ext(fmt: &str) -> Option<&'static str> {
-    match fmt {
-        "srt" => Some("srt"),
-        "ass" => Some("ass"),
-        "kass" => Some("karaoke.ass"),
-        "lrc" => Some("lrc"),
-        "json" => Some("json"),
-        _ => None,
-    }
+    CONTRACT.extensions.contains_key(fmt)
 }
 
 fn has_break(value: &Value) -> bool {
@@ -779,312 +748,6 @@ pub fn build_blocks(project: &LyricProject) -> Result<Vec<CaptionBlock>, String>
     Ok(blocks)
 }
 
-pub fn srt_ts(t: f64) -> String {
-    let mut ms = (t.max(0.0) * 1000.0).round_ties_even() as i64;
-    let h = ms / 3_600_000;
-    ms %= 3_600_000;
-    let m = ms / 60_000;
-    ms %= 60_000;
-    let s = ms / 1000;
-    ms %= 1000;
-    format!("{h:02}:{m:02}:{s:02},{ms:03}")
-}
-
-pub fn ass_ts(t: f64) -> String {
-    let mut cs = (t.max(0.0) * 100.0).round_ties_even() as i64;
-    let h = cs / 360_000;
-    cs %= 360_000;
-    let m = cs / 6_000;
-    cs %= 6_000;
-    let s = cs / 100;
-    cs %= 100;
-    format!("{h}:{m:02}:{s:02}.{cs:02}")
-}
-
-pub fn lrc_ts(t: f64) -> String {
-    let cs = (t.max(0.0) * 100.0).round_ties_even() as u64;
-    format!("[{:02}:{:02}.{:02}]", cs / 6000, cs / 100 % 60, cs % 100)
-}
-
-fn single_line(text: &str) -> String {
-    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
-}
-
-fn ass_escape(text: &str) -> String {
-    single_line(text).replace('{', "(").replace('}', ")")
-}
-
-pub fn to_srt(blocks: &[CaptionBlock], want: &[String]) -> String {
-    let mut out = Vec::new();
-    for b in blocks {
-        let body = b.lines(want);
-        if body.is_empty() {
-            continue;
-        }
-        out.push(format!(
-            "{}\n{} --> {}\n{}\n",
-            b.index,
-            srt_ts(b.start),
-            srt_ts(b.end),
-            body.join("\n")
-        ));
-    }
-    out.join("\n")
-}
-
-pub fn to_ass(blocks: &[CaptionBlock], want: &[String]) -> String {
-    let font = "Noto Sans CJK SC";
-    let header = format!(
-        "[Script Info]\n\
-ScriptType: v4.00+\n\
-PlayResX: 1920\n\
-PlayResY: 1080\n\
-WrapStyle: 0\n\
-ScaledBorderAndShadow: yes\n\
-\n\
-[V4+ Styles]\n\
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: Default,{font},54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1\n\
-\n\
-[Events]\n\
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    );
-    let mut lines = vec![header];
-    for b in blocks {
-        let body = b.lines(want);
-        if body.is_empty() {
-            continue;
-        }
-        let text = ass_escape(&body.join("\\N"));
-        lines.push(format!(
-            "Dialogue: 0,{},{},Default,,0,0,0,,{}",
-            ass_ts(b.start),
-            ass_ts(b.end),
-            text
-        ));
-    }
-    format!("{}\n", lines.join("\n"))
-}
-
-fn format_kf_spans(spans: &[Value], line_start: f64, line_end: f64) -> String {
-    let line_start_cs = (line_start.max(0.0) * 100.0).round_ties_even() as i64;
-    let line_end_cs = line_start_cs.max((line_end.max(0.0) * 100.0).round_ties_even() as i64);
-    let mut cursor_cs = line_start_cs;
-    let mut parts = String::new();
-
-    for span in spans {
-        let Some(obj) = span.as_object() else {
-            continue;
-        };
-        let tok = match obj.get("word") {
-            Some(v) if !v.is_null() => value_to_py_str(v),
-            _ => match obj.get("text") {
-                Some(v) if !v.is_null() => value_to_py_str(v),
-                _ => String::new(),
-            },
-        };
-        if tok.is_empty() {
-            continue;
-        }
-        let raw_s = obj
-            .get("start")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(line_start);
-        let raw_e = obj.get("end").and_then(|v| v.as_f64()).unwrap_or(raw_s);
-        let s_cs = line_end_cs.min(cursor_cs.max((raw_s.max(0.0) * 100.0).round_ties_even() as i64));
-        let e_cs = line_end_cs.min(s_cs.max((raw_e.max(0.0) * 100.0).round_ties_even() as i64));
-        if s_cs > cursor_cs {
-            parts.push_str(&format!("{{\\kf{}}}", s_cs - cursor_cs));
-        }
-        parts.push_str(&format!("{{\\kf{}}}{}", e_cs - s_cs, ass_escape(&tok)));
-        cursor_cs = e_cs;
-    }
-    parts
-}
-
-fn value_to_py_str(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
-fn strip_ws_lower(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_lowercase()
-}
-
-pub fn to_karaoke_ass(
-    blocks: &[CaptionBlock],
-    want: &[String],
-    outcome: Option<&SyncOutcome>,
-) -> String {
-    let font = "Noto Sans CJK SC";
-    let segments = outcome.map(|o| o.segments.as_slice()).unwrap_or(&[]);
-    let header = format!(
-        "[Script Info]\n\
-ScriptType: v4.00+\n\
-PlayResX: 1920\n\
-PlayResY: 1080\n\
-WrapStyle: 0\n\
-ScaledBorderAndShadow: yes\n\
-\n\
-[V4+ Styles]\n\
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: Default,{font},54,&H0066E0FF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,50,1\n\
-\n\
-[Events]\n\
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    );
-    let mut lines = vec![header];
-    for (i, b) in blocks.iter().enumerate() {
-        let seg_obj = segments.get(i).and_then(|v| v.as_object());
-        let line_dur_cs = 1_i64.max(((b.end - b.start).max(0.0) * 100.0).round_ties_even() as i64);
-        let mut track_texts: Vec<String> = Vec::new();
-        for key in want {
-            let val = match key.as_str() {
-                "ja" => b.ja.as_str(),
-                "romaji" => b.romaji.as_str(),
-                "zh" => b.zh.as_str(),
-                "en" => b.en.as_str(),
-                _ => "",
-            };
-            if val.is_empty() {
-                continue;
-            }
-            if key == "ja" {
-                let words = seg_obj
-                    .and_then(|o| o.get("words"))
-                    .and_then(|v| v.as_array())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let kf = if !words.is_empty() {
-                    format_kf_spans(words, b.start, b.end)
-                } else {
-                    String::new()
-                };
-                if !kf.is_empty() {
-                    track_texts.push(kf);
-                } else {
-                    track_texts.push(format!("{{\\kf{line_dur_cs}}}{}", ass_escape(val)));
-                }
-            } else if key == "romaji" {
-                let r_spans = seg_obj
-                    .and_then(|o| o.get("pron_segs"))
-                    .and_then(|v| v.as_object())
-                    .and_then(|p| p.get("romaji"))
-                    .and_then(|v| v.as_array())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let mut joined = String::new();
-                for s in r_spans {
-                    if let Some(obj) = s.as_object() {
-                        if let Some(t) = obj.get("text").filter(|v| !v.is_null()) {
-                            joined.push_str(&value_to_py_str(t));
-                        } else if let Some(w) = obj.get("word").filter(|v| !v.is_null()) {
-                            joined.push_str(&value_to_py_str(w));
-                        }
-                    }
-                }
-                let same_romaji =
-                    !r_spans.is_empty() && strip_ws_lower(&joined) == strip_ws_lower(val);
-                if same_romaji {
-                    let kf = format_kf_spans(r_spans, b.start, b.end);
-                    if !kf.is_empty() {
-                        track_texts.push(kf);
-                    } else {
-                        track_texts.push(format!("{{\\k0}}{}", ass_escape(val)));
-                    }
-                } else {
-                    track_texts.push(format!("{{\\k0}}{}", ass_escape(val)));
-                }
-            } else {
-                track_texts.push(format!("{{\\k0}}{}", ass_escape(val)));
-            }
-        }
-        if track_texts.is_empty() {
-            continue;
-        }
-        lines.push(format!(
-            "Dialogue: 0,{},{},Default,,0,0,0,,{}",
-            ass_ts(b.start),
-            ass_ts(b.end),
-            track_texts.join("\\N")
-        ));
-    }
-    format!("{}\n", lines.join("\n"))
-}
-
-pub fn to_lrc(blocks: &[CaptionBlock], want: &[String]) -> String {
-    let mut out = Vec::new();
-    for b in blocks {
-        let body = b.lines(want);
-        if body.is_empty() {
-            continue;
-        }
-        out.push(format!("{}{}", lrc_ts(b.start), body.join(" / ")));
-    }
-    if out.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", out.join("\n"))
-    }
-}
-
-pub fn to_json(blocks: &[CaptionBlock], outcome: Option<&SyncOutcome>) -> Result<String, String> {
-    let mut payload = Map::new();
-    let json_blocks: Vec<Value> = blocks
-        .iter()
-        .map(|b| {
-            let mut m = Map::new();
-            m.insert("index".to_string(), Value::Number(b.index.into()));
-            m.insert("start".to_string(), serde_json::json!(b.start));
-            m.insert("end".to_string(), serde_json::json!(b.end));
-            m.insert("ja".to_string(), Value::String(b.ja.clone()));
-            m.insert("romaji".to_string(), Value::String(b.romaji.clone()));
-            m.insert("zh".to_string(), Value::String(b.zh.clone()));
-            m.insert("en".to_string(), Value::String(b.en.clone()));
-            Value::Object(m)
-        })
-        .collect();
-    payload.insert("blocks".to_string(), Value::Array(json_blocks));
-
-    if let Some(out) = outcome {
-        let mut meta = Map::new();
-        meta.insert("depth".to_string(), Value::String(out.depth.clone()));
-        meta.insert("engine".to_string(), Value::String(out.engine.clone()));
-        meta.insert(
-            "alignment_text".to_string(),
-            Value::String(out.alignment_text.clone()),
-        );
-        meta.insert(
-            "quality_score".to_string(),
-            match out.quality_score {
-                Some(q) => serde_json::json!(q),
-                None => Value::Null,
-            },
-        );
-        meta.insert(
-            "key".to_string(),
-            out.key.clone().unwrap_or(Value::Null),
-        );
-        meta.insert("routing".to_string(), Value::Object(out.routing.clone()));
-        payload.insert("meta".to_string(), Value::Object(meta));
-        payload.insert("segments".to_string(), Value::Array(out.segments.clone()));
-    }
-
-    let mut buf = Vec::new();
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    Value::Object(payload)
-        .serialize(&mut ser)
-        .map_err(|e| format!("序列化 JSON 失败: {e}"))?;
-    String::from_utf8(buf).map_err(|e| format!("UTF-8 编码失败: {e}"))
-}
-
 pub fn project_stem(project: &LyricProject) -> String {
     let media = project.paths.media.trim();
     let base = if media.is_empty() { "字幕" } else { media };
@@ -1114,7 +777,7 @@ pub fn export_paths(project: &LyricProject) -> Result<Vec<(String, PathBuf)>, St
     let stem = project_stem(project);
     let mut targets = Vec::with_capacity(project.formats.len());
     for fmt in &project.formats {
-        let ext = format_ext(fmt).ok_or_else(|| "请选择有效的输出格式".to_string())?;
+        let ext = CONTRACT.extensions.get(fmt).ok_or_else(|| "请选择有效的输出格式".to_string())?;
         targets.push((fmt.clone(), dir.join(format!("{stem}.{ext}"))));
     }
     Ok(targets)
@@ -1137,14 +800,7 @@ pub fn export_project(project: &LyricProject) -> Result<Vec<String>, String> {
 
     let mut rendered: Vec<(PathBuf, String)> = Vec::with_capacity(targets.len());
     for (fmt, target) in targets {
-        let content = match fmt.as_str() {
-            "srt" => to_srt(&blocks, &want),
-            "ass" => to_ass(&blocks, &want),
-            "kass" => to_karaoke_ass(&blocks, &want, project.outcome.as_ref()),
-            "lrc" => to_lrc(&blocks, &want),
-            "json" => to_json(&blocks, project.outcome.as_ref())?,
-            _ => return Err("请选择有效的输出格式".to_string()),
-        };
+        let content = render::render(&fmt, &blocks, &want, project.outcome.as_ref())?;
         rendered.push((target, content));
     }
 
@@ -1162,6 +818,7 @@ mod tests {
 
     #[test]
     fn reliable_subtitles_and_identity() {
+        use render::{ass_escape, lrc_ts};
         assert_eq!(lrc_ts(59.999), "[01:00.00]");
         assert_eq!(lrc_ts(3599.999), "[60:00.00]");
         assert_eq!(ass_escape("A\r\nB\nC"), "A B C");
@@ -1174,34 +831,18 @@ mod tests {
 
     #[test]
     fn lyric_digest_matches_sample_project() {
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tmp")
-            .join("project-workflow")
-            .join("星を探して.pjsk.json");
-        if !sample.is_file() {
-            return;
-        }
+        let sample = sample_project();
         let proj = load_project(&sample).expect("load sample project");
         assert_eq!(lyric_digest(&proj.texts.ja), proj.aligned_lyrics);
         assert_eq!(
             proj.aligned_lyrics,
-            "8d0fe74072dec863ff8f1f02c81450e839e65cb157c5b1b0912eef87c775baef"
+            "4b97a18d80eb426e24de64a07d6a27f7e1aee82755b0bdeca5e5206d7f7563c3"
         );
     }
 
     #[test]
     fn roundtrip_save_preserves_segments_and_metadata() {
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tmp")
-            .join("project-workflow")
-            .join("星を探して.pjsk.json");
-        if !sample.is_file() {
-            return;
-        }
+        let sample = sample_project();
         let proj = load_project(&sample).expect("load sample");
         let dir = tempfile::tempdir().expect("temp dir");
         let target = dir.path().join("roundtrip.lyric.json");
@@ -1243,64 +884,36 @@ mod tests {
         assert_eq!(jlines, vec!["見つめた影は居ない", "約束ってさ"]);
     }
 
+    fn sample_project() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/export/sample.lyric.json")
+    }
+
     #[test]
-    fn export_matches_python_byte_for_byte() {
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tmp")
-            .join("project-workflow")
-            .join("星を探して.pjsk.json");
-        if !sample.is_file() {
-            return;
-        }
-        let py_exe = Path::new(r"D:\Everyric2-master\.venv\Scripts\python.exe");
-        if !py_exe.is_file() {
-            return;
-        }
-        let mut proj = load_project(&sample).expect("load sample");
-        // Set aligned_media path to match current media_identity without changing media file requirement
-        proj.paths.media = String::new();
-        proj.aligned_media = media_identity("");
-        proj.texts.zh = Some((1..=proj.texts.ja.len()).map(|i| format!("中文第{i}行")).collect());
-        proj.formats = vec![
-            "srt".to_string(),
-            "ass".to_string(),
-            "kass".to_string(),
-            "lrc".to_string(),
-        ];
-
-        let rust_dir = tempfile::tempdir().unwrap();
-        let py_dir = tempfile::tempdir().unwrap();
-
-        let mut rust_proj = proj.clone();
-        rust_proj.outdir = rust_dir.path().to_string_lossy().into_owned();
-        export_project(&rust_proj).expect("rust export");
-
-        let mut py_proj = proj.clone();
-        py_proj.outdir = py_dir.path().to_string_lossy().into_owned();
-        let py_proj_file = py_dir.path().join("test.lyric.json");
-        save_project(&py_proj, &py_proj_file).expect("save py proj");
-
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let status = std::process::Command::new(py_exe)
-            .current_dir(&repo_root)
-            .args([
-                "-c",
-                "import sys; from pathlib import Path; from allegro_lyric_sync.project import load_project, export_project; export_project(load_project(Path(sys.argv[1])))",
-                &py_proj_file.to_string_lossy(),
-            ])
-            .status()
-            .expect("run python");
-        assert!(status.success(), "python export failed");
-
-        for ext in ["srt", "ass", "karaoke.ass", "lrc"] {
-            let r_bytes = fs::read(rust_dir.path().join(format!("字幕.{ext}"))).unwrap();
-            let p_bytes = fs::read(py_dir.path().join(format!("字幕.{ext}"))).unwrap();
-            assert_eq!(
-                r_bytes, p_bytes,
-                "byte-for-byte mismatch for format .{ext}"
-            );
+    fn export_matches_shared_contract() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/export/expected.json"
+        )).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let mut project = load_project(&sample_project()).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            project.outdir = dir.path().display().to_string();
+            project.tracks = case["tracks"].as_str().unwrap().to_owned();
+            project.texts.romaji = serde_json::from_value(case["romaji"].clone()).unwrap();
+            let expected = case["files"].as_object().unwrap();
+            let written = export_project(&project).unwrap();
+            assert_eq!(written.len(), expected.len());
+            for (name, content) in expected {
+                let actual = fs::read(dir.path().join(name)).unwrap();
+                let text = content.as_str().unwrap();
+                if name.ends_with(".json") {
+                    assert_eq!(serde_json::from_slice::<Value>(&actual).unwrap(),
+                               serde_json::from_str::<Value>(text).unwrap());
+                } else {
+                    let bytes = if cfg!(windows) { text.replace('\n', "\r\n") } else { text.to_owned() };
+                    assert_eq!(String::from_utf8(actual).unwrap(), bytes, "{} {name}", project.tracks);
+                }
+            }
         }
     }
 }
