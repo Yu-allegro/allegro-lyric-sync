@@ -1,0 +1,189 @@
+"""Isolated Windows installer. Requires only the Python standard library."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CATALOG = json.loads(Path(__file__).with_name("model_catalog.json").read_text(encoding="utf8"))
+MAIN = [
+    "transformers==4.57.6", "librosa==0.11.0", "numpy==2.2.6", "soundfile", "pydantic>=2",
+    "pydantic-settings>=2", "python-dotenv", "requests", "fugashi", "unidic-lite", "pykakasi",
+    "pypinyin", "pyyaml", "torchfcpe==0.0.4", "imageio-ffmpeg==0.6.0",
+]
+FULL = ["audio-separator==0.44.1", "onnxruntime", "PoPE-pytorch==0.2.1", "beartype",
+        "rotary-embedding-torch", "qwen-asr==0.0.6"]
+WORKER = ["espnet==202609", "sentencepiece==0.2.1", "transformers==4.57.6", "numpy==2.2.6"]
+BLOCK = 1024 * 1024
+
+
+def emit(label, done=0, total=0):
+    print(json.dumps(dict(label=label, done=done, total=total), ensure_ascii=False), flush=True)
+
+
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(BLOCK), b""):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
+def download(item, target, progress, opener=urllib.request.urlopen):
+    """Only a complete pinned file is visible under the final filename."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    size, expected = item["size"], item["sha256"]
+    if target.is_file() and target.stat().st_size == size and digest(target) == expected:
+        progress(size)
+        return
+    part = target.with_name(target.name + ".part")
+    for attempt in range(3):
+        offset = part.stat().st_size if part.exists() else 0
+        if offset >= size:
+            if offset == size and digest(part) == expected:
+                part.replace(target)
+                progress(size)
+                return
+            part.unlink()
+            offset = 0
+        headers = {"Accept-Encoding": "identity"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        try:
+            request = urllib.request.Request(item["url"], headers=headers)
+            with opener(request, timeout=60) as response:
+                if response.status == 200:
+                    offset = 0
+                elif response.status != 206 or response.headers.get("Content-Range") != f"bytes {offset}-{size-1}/{size}":
+                    raise ValueError("服务器返回的续传范围不匹配")
+                with part.open("ab" if offset else "wb") as stream:
+                    last = 0
+                    while block := response.read(BLOCK):
+                        offset += len(block)
+                        if offset > size:
+                            raise ValueError("下载超出预期大小")
+                        stream.write(block)
+                        if time.monotonic() - last >= 0.3:
+                            progress(offset)
+                            last = time.monotonic()
+            if offset != size:
+                raise ConnectionError("文件传输中断")
+        except (OSError, urllib.error.URLError) as exc:
+            if attempt == 2:
+                raise RuntimeError(f"{target.name} 下载失败，重新选择同一目录可以续传：{exc}") from exc
+            time.sleep(2 ** attempt)
+            continue
+        if digest(part) != expected:
+            part.unlink()
+            raise ValueError(f"{target.name} SHA-256 校验失败，未启用")
+        part.replace(target)
+        progress(size)
+        return
+
+
+def install_models(root, keys):
+    files = [entry for key in keys for entry in CATALOG[key]]
+    total = sum(entry["size"] for entry in files)
+    done = 0
+    for item in files:
+        path = root / item["path"]
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("模型路径越界")
+        emit(f"检查 {path.name}", done, total)
+        download(item, path, lambda n, name=path.name, base=done: emit(name, base + n, total))
+        done += item["size"]
+
+
+def run(*args):
+    subprocess.run(list(map(str, args)), check=True, stdin=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def packages(profile, worker=False):
+    build = "cpu" if profile == "cpu" else "cu128"
+    wheels = [
+        f"https://download.pytorch.org/whl/{build}/{name}-{version}%2B{build}-cp313-cp313-win_amd64.whl"
+        for name, version in (("torch", "2.8.0"), ("torchaudio", "2.8.0"), ("torchvision", "0.23.0"))
+    ]
+    return wheels + (WORKER if worker else MAIN + (FULL if profile == "cuda" else []))
+
+
+def runtime_ready(root, profile):
+    runtime = root / ("runtime-" + profile)
+    required = [runtime / "main/Scripts/python.exe", runtime / "main/Scripts/ffmpeg.exe"]
+    if profile == "cuda":
+        required.append(runtime / "worker/Scripts/python.exe")
+    marker = runtime / ".verified"
+    return (marker.is_file() and marker.read_text(encoding="ascii") == digest(Path(__file__))
+            and all(p.is_file() for p in required))
+
+
+def install_runtime(root, profile):
+    if profile not in {"cpu", "cuda"}:
+        raise ValueError("未知环境")
+    uv = root / "uv.exe"
+    runtime = root / ("runtime-" + profile)
+    reuse = runtime_ready(root, profile)
+    for name in (["main", "worker"] if profile == "cuda" else ["main"]):
+        folder = runtime / name
+        python = folder / "Scripts/python.exe"
+        if not python.is_file():
+            emit(f"创建独立 Python 3.13 环境 · {name}")
+            run(uv, "venv", "--managed-python", "--python", "3.13", folder)
+        if not reuse:
+            emit("安装 PyTorch 和打轴依赖" if name == "main" else "安装 OWSM 独立环境")
+            run(uv, "pip", "install", "--python", python, "--index-url", "https://pypi.org/simple",
+                *packages(profile, name == "worker"))
+        emit(f"验证依赖 · {name}")
+        verify = "from torchaudio.functional import forced_align; import torch, transformers; "
+        if name == "worker":
+            verify += "from espnet2.bin.s2t_inference_ctc import Speech2TextGreedySearch"
+        else:
+            verify += "import librosa, pydantic_settings, soundfile, fugashi, imageio_ffmpeg"
+            if profile == "cuda":
+                verify += "; import audio_separator, PoPE_pytorch, qwen_asr"
+        run(python, "-I", "-c", verify)
+    emit("检查 FFmpeg")
+    binary = next((runtime / "main/Lib/site-packages/imageio_ffmpeg/binaries").glob("ffmpeg*.exe"))
+    ffmpeg = runtime / "main/Scripts/ffmpeg.exe"
+    if not ffmpeg.is_file() or digest(binary) != digest(ffmpeg):
+        staged = ffmpeg.with_suffix(".part")
+        shutil.copyfile(binary, staged)
+        staged.replace(ffmpeg)
+    run(ffmpeg, "-version")
+    (runtime / ".verified").write_text(digest(Path(__file__)), encoding="ascii")
+
+
+def main(args):
+    root = Path(args[0]).resolve()
+    profile, *keys = args[1:]
+    if not set(keys).issubset(CATALOG):
+        raise ValueError("未知资源")
+    reserve = {"models": 0, "cpu": 3, "cuda": 24}[profile]
+    required = 0 if runtime_ready(root, profile) else reserve * 1024**3
+    for key in keys:
+        for item in CATALOG[key]:
+            path = root / "models" / item["path"]
+            if not path.is_file() or path.stat().st_size != item["size"]:
+                part = path.with_name(path.name + ".part")
+                required += max(0, item["size"] - (part.stat().st_size if part.is_file() else 0))
+    if shutil.disk_usage(root).free < required + 256 * BLOCK:
+        raise RuntimeError(f"可用空间不足，请预留至少 {required / 1024**3 + 0.25:.1f} GiB")
+    if profile != "models":
+        install_runtime(root, profile)
+    install_models(root / "models", keys)
+    emit("所选资源已通过检查")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)

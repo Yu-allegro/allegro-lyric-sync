@@ -184,10 +184,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(f"输出   : {out_dir}  格式: {', '.join(formats)}")
     print()
 
+    from allegro_lyric_sync.job_process import run_resilient
+
     pipeline = LyricSyncPipeline()
-    outcome = pipeline.sync_file(
-        media,
-        texts,
+    outcome = run_resilient(
+        pipeline, media_path=media, lyric_texts=texts,
         language="ja",
         min_depth=args.depth,
         with_melody=not args.no_melody,

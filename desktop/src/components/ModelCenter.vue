@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InstallPanel from './InstallPanel.vue'
 import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -9,7 +10,16 @@ import { useProjectStore } from '../stores/project'
 const emit = defineEmits<{ doctor: [] }>()
 const store = useProjectStore()
 const dialog = ref<HTMLDialogElement>()
-const busy = ref(false)
+const checking = ref(false)
+const installingTab = ref(false)
+const busy = computed(() => checking.value || store.installing)
+async function installed() {
+  await store.loadRuntime()
+  paths.value = { ...store.runtime?.modelPaths }
+  store.modelReport = null
+  installingTab.value = false
+  await inspect(false)
+}
 const paths = ref<Record<string, string>>({})
 const result = ref<ModelReport | null>(null)
 const message = ref('')
@@ -17,6 +27,8 @@ const error = ref('')
 const tiers = { base: '快速预览必需', heavy: '完整打轴额外需要', optional: '可选增强' }
 const locations = [
   ['hub', 'Hugging Face 缓存', '选 hub 目录，内含 models--facebook--omniASR-CTC-300M 或 models--espnet--owsm_ctc_v4_1B'],
+  ['omni', 'omniASR 专用缓存', '覆盖通用缓存，只影响 omniASR。选择包含 models--facebook--omniASR-CTC-300M 的 hub 目录'],
+  ['owsm', 'OWSM 专用缓存', '覆盖通用缓存，只影响 OWSM。选择包含 models--espnet--owsm_ctc_v4_1B 的 hub 目录'],
   ['separator', 'BS-PolarFormer', '包含权重、配置和 MSST 源码的目录'],
   ['worker', 'OWSM 解释器', '选择独立环境的 python.exe'],
   ['pitch', 'RMVPE', '选择 rmvpe.pt 权重文件'],
@@ -28,6 +40,7 @@ const ready = computed(() => store.runtime?.ready && result.value?.fast && !chan
 
 function show() {
   if (busy.value) return
+  installingTab.value = false
   paths.value = { ...store.runtime?.modelPaths }
   result.value = store.modelReport
   message.value = error.value = ''
@@ -62,7 +75,7 @@ async function choose(key: string, title: string) {
 
 async function inspect(save: boolean) {
   if (busy.value || store.alignStatus !== 'idle') return
-  busy.value = true
+  checking.value = true
   result.value = null
   message.value = error.value = ''
   try {
@@ -76,7 +89,7 @@ async function inspect(save: boolean) {
   } catch (err) {
     error.value = String(err)
   } finally {
-    busy.value = false
+    checking.value = false
   }
 }
 
@@ -95,6 +108,13 @@ function finish() {
       <h1 id="models-title" class="text-lg font-bold">模型管理与首次设置</h1>
       <button aria-label="关闭" :disabled="busy" @click="dialog?.close()"><X class="size-5" /></button>
     </header>
+    <nav aria-label="资源设置" class="flex gap-2 mx-6 pb-2">
+      <button class="preview-control" :aria-pressed="!installingTab" :disabled="busy" @click="installingTab = false">本地检测与关联</button>
+      <button class="preview-control" :aria-pressed="installingTab" :disabled="busy || changed"
+        :title="changed ? '请先保存路径或重新打开窗口' : '配置独立环境与下载权重'" @click="installingTab = true">安装环境与下载模型</button>
+    </nav>
+    <InstallPanel v-if="installingTab" @installed="installed" />
+    <template v-else>
     <article class="px-6 pb-3 overflow-y-auto text-[13px]">
       <div class="row">
         <div><h2>01　连接运行环境</h2>
@@ -154,6 +174,7 @@ function finish() {
         {{ ready ? (result?.heavy ? '使用完整模式' : '使用快速预览') : '应用推荐模式' }}
       </button>
     </footer>
+    </template>
   </dialog>
 </template>
 

@@ -15,6 +15,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
+from allegro_lyric_sync.memory import cuda_exhausted, release_models
 from allegro_lyric_sync.pipeline import SyncCancelled, SyncOutcome, _check_cancel
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ def sync_file_isolated(
     qwen_rescue: bool = True,
     cancel_check: Callable[[], bool] | None = None,
     force_cancel_check: Callable[[], bool] | None = None,
+    _cpu_only: bool = False,
 ) -> SyncOutcome:
     """Forward logs and cooperative cancellation; only JSON crosses processes.
 
@@ -61,6 +63,8 @@ def sync_file_isolated(
             spectral_snap=spectral_snap, qwen_rescue=qwen_rescue,
         ), ensure_ascii=False), encoding='utf-8')
         env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        if _cpu_only:
+            env.update(CUDA_VISIBLE_DEVICES='-1', ALLEGRO_CPU_RETRY='1', ALLEGRO_JOB_EVENTS='0')
         root = str(Path(__file__).resolve().parents[1])
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (root, env.get('PYTHONPATH'))))
         command = [sys.executable, '-u', '-m', 'allegro_lyric_sync.job_process', str(work)]
@@ -116,6 +120,30 @@ def sync_file_isolated(
         return SyncOutcome(**result['outcome'])
 
 
+def run_resilient(pipeline, *, cancel_check=None, **request) -> SyncOutcome:
+    try:
+        return pipeline.sync_file(**request, cancel_check=cancel_check)
+    except SyncCancelled:
+        raise
+    except Exception as exc:
+        if os.environ.get('ALLEGRO_CPU_RETRY') == '1' or not cuda_exhausted(exc):
+            raise
+        logger.warning('CUDA 显存不足，准备切换 CPU 快速对齐：%s', str(exc)[-500:])
+
+    # Leave the exception handler before collecting the failed model's traceback.
+    _check_cancel(cancel_check)
+    release_models()
+    pipeline.progress('cpu_retry', 90, '显存不足，使用 CPU 快速对齐')
+    result = sync_file_isolated(
+        request['media_path'], request['lyric_texts'], request.get('language', 'ja'),
+        min_depth='fast', with_melody=False, spectral_snap=False, qwen_rescue=False,
+        cancel_check=cancel_check, _cpu_only=True,
+    )
+    result.routing.update(cuda_fallback='cpu_fast', requested_depth=request.get('min_depth') or 'auto')
+    logger.warning('已使用 CPU 快速对齐，跳过人声分离、完整校准和音高分析，请校对时间轴')
+    return result
+
+
 def _run_job(work: Path) -> int:
     # Environment settings must precede imports of the actual ML pipeline.
     from allegro_lyric_sync.env import load_env
@@ -136,8 +164,8 @@ def _run_job(work: Path) -> int:
             pipeline.progress = stage
             stage("start", 3, "载入对齐环境")
         with monitor() if desktop else nullcontext():
-            outcome = pipeline.sync_file(
-                **request, cancel_check=(work/'cancel').exists,
+            outcome = run_resilient(
+                pipeline, **request, cancel_check=(work/'cancel').exists,
             )
         if desktop:
             stage("result", 98, "整理时间轴")

@@ -26,7 +26,14 @@ def find_cached_file(model_id: str, filename: str) -> Path | None:
     """
 
     roots: list[Path] = []
-    for variable in ("TRANSFORMERS_CACHE", "HF_HOME"):
+    # A managed download overrides only the selected model. Keep the user's
+    # original cache available to the other engines.
+    override = {
+        "facebook/omniASR-CTC-300M": "ALLEGRO_OMNI_HUB",
+        "espnet/owsm_ctc_v4_1B": "ALLEGRO_OWSM_HUB",
+    }.get(model_id)
+    variables = (override,) if override and os.getenv(override) else ("TRANSFORMERS_CACHE", "HF_HOME")
+    for variable in variables:
         value = os.environ.get(variable)
         if not value:
             continue

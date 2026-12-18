@@ -88,6 +88,10 @@ function currentTask() {
 }
 
 async function requestClose() {
+  if (store.installing) {
+    await ask('正在安装资源，请先在安装页停止任务或等待完成。', { title: '安装进行中', okLabel: '知道了' })
+    return
+  }
   if (closing || store.guarding || store.downloadingUpdate) return
   closing = true
   try {
@@ -407,6 +411,11 @@ onBeforeUnmount(() => {
     />
 
     <main v-else class="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3 overflow-hidden">
+      <div v-if="store.project.outcome?.routing?.cuda_fallback || store.project.outcome?.routing?.cuda_skipped"
+        role="status" class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
+        显存不足，{{ store.project.outcome.routing.cuda_fallback ? '已改用 CPU 快速对齐，跳过完整校准和音高分析' :
+          '保留原时间轴，跳过 ' + String(store.project.outcome.routing.cuda_skipped) }}。请重点检查起唱位置。
+      </div>
       <div v-if="store.reuseError && store.project.outcome" role="alert"
         class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
         {{ store.reuseError }}。当前时间轴已失效，重新打轴前无法导出。

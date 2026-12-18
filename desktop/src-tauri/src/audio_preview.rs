@@ -227,8 +227,8 @@ pub fn cache_vocals(source: &Path, preview: &Path, cache: &Path) -> std::io::Res
     Ok(())
 }
 
-pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path) -> Result<WaveformPayload, String> {
-    let mut mix = prepare_mix(media_path, cache_dir)?;
+pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<WaveformPayload, String> {
+    let mut mix = prepare_mix(media_path, cache_dir, ffmpeg)?;
     let path = vocal_path(&resolve_clean_path(media_path), cache_dir);
     if path.is_file() {
         mix.vocals = compute_waveform_peaks(&path, mix.bin_sec)
@@ -239,7 +239,7 @@ pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path) -> Result<Wavef
     Ok(mix)
 }
 
-fn prepare_mix(media_path: &str, cache_dir: &Path) -> Result<WaveformPayload, String> {
+fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<WaveformPayload, String> {
     let source = resolve_clean_path(media_path);
     if !source.is_file() {
         return Err(format!("找不到音频或视频文件: {}", source.display()));
@@ -271,8 +271,7 @@ fn prepare_mix(media_path: &str, cache_dir: &Path) -> Result<WaveformPayload, St
     let tmp_path = tmp_file.into_temp_path();
     let tmp_str = tmp_path.to_string_lossy().into_owned();
 
-    let ffmpeg = find_ffmpeg();
-    let mut cmd = Command::new(&ffmpeg);
+    let mut cmd = Command::new(ffmpeg);
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -321,12 +320,12 @@ mod tests {
         let wav = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0@";
         fs::write(&source, wav).unwrap();
         let media = source.to_str().unwrap();
-        assert!(prepare_preview_audio(media, cache).unwrap().vocals.is_none());
+        assert!(prepare_preview_audio(media, cache, "ffmpeg").unwrap().vocals.is_none());
         cache_vocals(&resolve_clean_path(media), &source, cache).unwrap();
-        let track = prepare_preview_audio(media, cache).unwrap().vocals.unwrap();
+        let track = prepare_preview_audio(media, cache, "ffmpeg").unwrap().vocals.unwrap();
         assert_eq!(track.peaks, vec![0.5]);
         fs::write(&source, [wav.as_slice(), &[0, 0]].concat()).unwrap();
-        assert!(prepare_preview_audio(media, cache).unwrap().vocals.is_none());
+        assert!(prepare_preview_audio(media, cache, "ffmpeg").unwrap().vocals.is_none());
         for n in 0..22 {
             cache_vocals(&cache.join(format!("song{n}.wav")), &source, cache).unwrap();
         }

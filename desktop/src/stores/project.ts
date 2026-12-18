@@ -173,6 +173,7 @@ export const useProjectStore = defineStore('project', () => {
   })
   const recentProjects = ref<RecentProjectItem[]>(loadRecentProjects())
   const alignStatus = ref<AlignStatus>('idle')
+  const installing = ref(false)
   const modelReport = ref<ModelReport | null>(null)
   const gpuUsage = ref<{ used: number; total: number; peak: number } | null>(null)
   function recordGpu([used, total]: [number, number]) {
@@ -1187,7 +1188,7 @@ export const useProjectStore = defineStore('project', () => {
     runtime,
     alignForm,
     alignStatus,
-    modelReport, gpuUsage, recordGpu,
+    installing, modelReport, gpuUsage, recordGpu,
     alignStage,
     alignPercent,
     alignElapsedSec,

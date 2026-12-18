@@ -8,6 +8,21 @@ import sys
 logger = logging.getLogger(__name__)
 
 
+def cuda_exhausted(exc: BaseException) -> bool:
+    """Recognize CUDA allocator failures, including wrapped worker stderr."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        message = str(exc).lower()
+        if any(marker in message for marker in (
+            "cuda out of memory", "cuda error: out of memory", "cuda_error_out_of_memory",
+            "cudaerrormemoryallocation", "cublas_status_alloc_failed", "cudnn_status_alloc_failed",
+        )):
+            return True
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    return False
+
+
 def release_models() -> None:
     # The desktop pipeline runs one job at a time. Do not use this while another
     # thread is doing inference in the same process.

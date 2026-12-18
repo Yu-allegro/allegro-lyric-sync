@@ -51,6 +51,7 @@ packages = [
 
 [tool.setuptools.package-data]
 allegro_lyric_sync = [
+    "model_catalog.json",
     "text/data/cmudict/*",
     "_vendor/tkinterdnd2/LICENSE",
     "_vendor/tkinterdnd2/tkdnd/win-x64/*",

@@ -650,7 +650,7 @@ pub fn load_project(path: &Path) -> Result<LyricProject, String> {
     decode_project_str(&raw)
 }
 
-fn write_atomic_utf8(target: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_atomic_utf8(target: &Path, content: &str) -> Result<(), String> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

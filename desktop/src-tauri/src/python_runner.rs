@@ -232,8 +232,7 @@ pub fn save_desktop_settings(app: &AppHandle, settings: &DesktopSettings) -> Res
     }
     let content =
         serde_json::to_string_pretty(settings).map_err(|e| format!("序列化配置失败: {e}"))?;
-    fs::write(&path, content).map_err(|e| format!("保存配置失败: {e}"))?;
-    Ok(())
+    project_io::write_atomic_utf8(&path, &content)
 }
 
 fn is_source_root(dir: &Path) -> bool {
@@ -471,12 +470,24 @@ fn check_ffmpeg_available(ffmpeg_cmd: &str) -> bool {
     }
 }
 
+fn managed_ffmpeg(python: &Path) -> Option<PathBuf> {
+    let scripts = python.parent()?;
+    let binary = scripts.join("ffmpeg.exe");
+    (scripts.ancestors().any(|dir| dir.join(".allegro-managed").is_file()) && binary.is_file()).then_some(binary)
+}
+
+pub fn desktop_ffmpeg(settings: &DesktopSettings) -> String {
+    managed_ffmpeg(Path::new(&settings.python_path_override))
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(audio_preview::find_ffmpeg)
+}
+
 pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -> RuntimeInfo {
     let (repo_root, bundled_source) = find_repo_root_for_app(app, &settings.repo_root_override);
     let (python_opt, mut notes) = find_python(&settings.python_path_override, repo_root.as_deref());
     let env_file = find_env_file(app, settings, repo_root.as_deref());
     let env_file_exists = env_file.is_some();
-    let ffmpeg_cmd = audio_preview::find_ffmpeg();
+    let ffmpeg_cmd = desktop_ffmpeg(settings);
     let ffmpeg_ok = check_ffmpeg_available(&ffmpeg_cmd);
 
     if repo_root.is_none() {
@@ -545,6 +556,12 @@ fn configure_python_command(
 ) -> Command {
     let mut cmd = Command::new(python_exe);
     cmd.current_dir(repo_root);
+    if let Some(ffmpeg) = managed_ffmpeg(python_exe) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(ffmpeg.parent().unwrap().to_owned()).chain(std::env::split_paths(&path));
+        if let Ok(joined) = std::env::join_paths(dirs) { cmd.env("PATH", joined); }
+        cmd.env("EVERYRIC_AUDIO_FFMPEG_PATH", ffmpeg);
+    }
     cmd.env("PYTHONUTF8", "1");
     cmd.env("PYTHONIOENCODING", "utf-8");
     if let Some(env_path) = env_file {
@@ -568,6 +585,8 @@ fn configure_python_command(
 fn model_env(key: &str) -> Option<&'static str> {
     match key {
         "hub" => Some("TRANSFORMERS_CACHE"),
+        "omni" => Some("ALLEGRO_OMNI_HUB"),
+        "owsm" => Some("ALLEGRO_OWSM_HUB"),
         "worker" => Some("EVERYRIC_ALIGNMENT_OWSM_PYTHON_PATH"),
         "separator" => Some("EVERYRIC_AUDIO_SEPARATOR_MODEL_DIR"),
         "pitch" => Some("EVERYRIC_MELODY_RMVPE_MODEL_PATH"),

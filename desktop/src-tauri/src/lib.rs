@@ -1,4 +1,5 @@
 mod audio_preview;
+mod installer;
 mod project_io;
 mod python_runner;
 
@@ -67,8 +68,9 @@ async fn prepare_waveform(app: AppHandle, media_path: String) -> Result<Waveform
         .path()
         .app_cache_dir()
         .map_err(|e| format!("无法获取缓存目录: {e}"))?;
+    let ffmpeg = python_runner::desktop_ffmpeg(&python_runner::load_desktop_settings(&app));
     let payload =
-        tokio_free_spawn(move || audio_preview::prepare_preview_audio(&media_path, &cache_dir))
+        tokio_free_spawn(move || audio_preview::prepare_preview_audio(&media_path, &cache_dir, &ffmpeg))
             .await?;
     app.asset_protocol_scope()
         .allow_file(Path::new(&payload.wav_path))
@@ -88,6 +90,16 @@ fn save_runtime_settings(
     env_file_path: Option<String>,
 ) -> Result<RuntimeInfo, String> {
     python_runner::save_runtime_settings_impl(&app, python_path, env_file_path)
+}
+
+#[tauri::command]
+async fn install_resources(app: AppHandle, directory: String, profile: String, keys: Vec<String>, mms_consent: bool) -> Result<(), String> {
+    tokio_free_spawn(move || installer::install(&app, directory, profile, keys, mms_consent)).await
+}
+
+#[tauri::command]
+fn cancel_setup(setup: tauri::State<'_, installer::Setup>) {
+    setup.cancel();
 }
 
 #[tauri::command]
@@ -181,6 +193,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AlignRunnerState::default())
+        .manage(installer::Setup::default())
         .invoke_handler(tauri::generate_handler![
             open_project,
             project_reuse_error,
@@ -196,6 +209,8 @@ pub fn run() {
             save_runtime_settings,
             run_doctor,
             inspect_models,
+            install_resources,
+            cancel_setup,
             preview_lyrics_file,
             start_align,
             stop_align,
@@ -205,6 +220,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            app_handle.state::<installer::Setup>().cancel();
             app_handle.state::<AlignRunnerState>().kill_active_if_any();
         }
     });

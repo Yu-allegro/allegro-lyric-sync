@@ -780,6 +780,13 @@ class LyricSyncPipeline:
         #   한글 = kana_hangul.kana_to_hangul()
         #   로마자 = kana_romaji.kana_to_romaji()
         # 즉 "서버가 하던 언어별 분기"만 뺀 것이고, 읽기·표기 변환 로직은 복사하지 않았다.
+        from allegro_lyric_sync.memory import cuda_exhausted
+
+        def note_oom(exc, name):
+            if cuda_exhausted(exc):
+                routing.setdefault("cuda_skipped", []).append(name)
+                logger.warning("显存不足，跳过 %s，保留已有时间轴", name)
+
         if qwen_rescue:
             _check_cancel(cancel_check)
             try:
@@ -815,7 +822,8 @@ class LyricSyncPipeline:
                     )
             except SyncCancelled:
                 raise
-            except Exception:
+            except Exception as exc:
+                note_oom(exc, "Qwen3")
                 logger.warning("Qwen3 低置信兜底失败，保留原对齐时间轴", exc_info=True)
 
         self._derive_pron_variants(segments, lang)
@@ -845,7 +853,8 @@ class LyricSyncPipeline:
                 routing["mms_karaoke"] = "applied"
             except SyncCancelled:
                 raise
-            except Exception:
+            except Exception as exc:
+                note_oom(exc, "MMS")
                 routing["mms_karaoke"] = "fallback"
                 logger.warning("MMS 对齐失败，保留原时间轴", exc_info=True)
 
@@ -875,7 +884,8 @@ class LyricSyncPipeline:
                 )
             except SyncCancelled:
                 raise
-            except Exception:
+            except Exception as exc:
+                note_oom(exc, "声谱吸附")
                 logger.warning("字级声谱吸附失败，保留原对齐时间轴", exc_info=True)
 
         # 멜로디(키 추정 + 음절별 음표) — **기본 꺼짐**.
@@ -897,7 +907,8 @@ class LyricSyncPipeline:
                     logger.info("멜로디 주석: %d개 구간, 키=%s", annotated, key_info)
             except SyncCancelled:
                 raise
-            except Exception:
+            except Exception as exc:
+                note_oom(exc, "音高分析")
                 logger.info("멜로디 분석 실패 — 정렬 결과는 그대로 유효하다", exc_info=True)
         _check_cancel(cancel_check)
 
