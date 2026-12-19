@@ -76,6 +76,7 @@ export function parseTs(text: string): number {
 
 function iterSpanLists(seg: Segment): WordSpan[][] {
   const lists: WordSpan[][] = []
+  if (Array.isArray(seg.pron_segments)) lists.push(seg.pron_segments)
   if (Array.isArray(seg.words)) {
     lists.push(seg.words)
   }

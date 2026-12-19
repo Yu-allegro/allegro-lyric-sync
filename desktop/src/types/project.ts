@@ -18,6 +18,7 @@ export interface Segment {
   end: number
   confidence?: number | null
   words?: WordSpan[]
+  pron_segments?: WordSpan[] | null
   pron?: {
     romaji?: string
     [key: string]: string | undefined

@@ -776,13 +776,13 @@ export const useProjectStore = defineStore('project', () => {
     setStatus(`已重做：${res.label}`, 'info')
   }
 
-  function playActiveLine() {
+  function playActiveLine(span?: { start: number; end: number }) {
     if (!audioSrc.value) {
       setStatus('当前工程未关联可播放的音视频文件', 'warning')
       return
     }
     const idx = activeIndex.value ?? 0
-    const seg = segments.value[idx]
+    const seg = span ?? segments.value[idx]
     if (!seg) return
     playRequest.value = {
       id: (playRequest.value?.id ?? 0) + 1,

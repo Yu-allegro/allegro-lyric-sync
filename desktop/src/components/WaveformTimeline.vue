@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WordTimeline from './WordTimeline.vue'
 import { rates } from '../utils/playback'
 import { localFileToAssetUrl } from '../api/bridge'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -37,6 +38,7 @@ watch(vocals, () => {
   waveMode.value = vocals.value ? 'both' : 'mix'
 }, { immediate: true })
 
+const wordMode = ref(false)
 const pxPerSec = ref(95)
 const viewStart = ref(0)
 const hoverCursor = ref<'default' | 'ew-resize' | 'grab' | 'grabbing' | 'crosshair'>('default')
@@ -161,6 +163,7 @@ function waveformShape(layer: WaveformPayload, cssW: number, waveMid: number, wa
 }
 
 function drawCanvas() {
+  if (wordMode.value) return
   const canvas = canvasRef.value
   if (!canvas) return
   const dpr = window.devicePixelRatio || 1
@@ -892,6 +895,8 @@ onBeforeUnmount(() => {
           停止
         </button>
 
+        <button type="button" class="preview-control" :aria-pressed="wordMode"
+          @click="store.stopAudio(); wordMode = !wordMode">逐字校轴</button>
         <select v-model.number="store.playbackRate" class="preview-control" aria-label="试听倍速" title="逗号减速，句号加速">
           <option v-for="rate in rates" :key="rate" :value="rate">{{ rate }}×</option>
         </select>
@@ -920,7 +925,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 微调与对齐组 -->
-      <div class="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <div v-if="!wordMode" class="flex flex-wrap items-center gap-1.5 text-[12px]">
         <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
           <span class="px-1.5 text-[var(--fg-secondary)] font-medium">开始</span>
           <button
@@ -1003,7 +1008,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 空隙填充 / 偏移 / 缩放 -->
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!wordMode" class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           :disabled="store.selectedIndices.length < 2"
@@ -1074,8 +1079,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- 波形 + 字幕画布 -->
-    <div class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
+    <WordTimeline v-if="wordMode" :wave-mode="waveMode" />
+    <div v-show="!wordMode" class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
       <canvas
         ref="canvasRef"
         class="block w-full select-none touch-none"
@@ -1089,7 +1094,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--fg-muted)]">
-      <span>
+      <span v-if="wordMode">选择字词，拖动波形两侧手柄 · 方向键或按钮微调 10 ms · 连续字词共用边界 · Ctrl+Z 撤销</span>
+      <span v-else>
         提示：拖动标尺跳转指针 · 拖动字幕边缘调整起止 · 拖动字幕块整体平移 · 空白处框选可多选句 · Ctrl+滚轮缩放
       </span>
       <span v-if="store.selectedIndices.length > 1" class="font-medium text-[var(--accent)] tabular-nums">
