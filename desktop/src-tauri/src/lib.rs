@@ -174,7 +174,13 @@ fn open_credit(key: &str) -> Result<(), String> {
     let url = match key {
         "project" => "https://github.com/Yu-allegro/allegro-lyric-sync",
         "everyric" => "https://github.com/onpe5679/Everyric2",
-        "mms" => "https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn",
+        "omni" => "https://huggingface.co/facebook/omniASR-CTC-300M/tree/8e35f0cc28fa6099e0c14d56db85ce0423baa691",
+        "owsm" => "https://huggingface.co/espnet/owsm_ctc_v4_1B/tree/6075bf3d42e6037d1ef7abd7c5558ade886e6eaa",
+        "separator" => "https://huggingface.co/hunterhogan/bs_polarformer/tree/57fcf4573ede69b802cce14bf6475267675c44b5",
+        "pitch" => "https://huggingface.co/lj1995/VoiceConversionWebUI/tree/e6d0c1a17da07c33557852f9dfa2bd44cc75737d",
+        "qwen" => "https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B/tree/c7cbfc2048c462b0d63a45797104fc9db3ad62b7",
+        "mms" => "https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn/tree/2ab2b5f46539ee284703c281f286b01d2410ee12",
+        "fcpe" => "https://github.com/CNChTu/FCPE",
         _ => return Err("未知项目链接".into()),
     };
     Command::new("explorer.exe").arg(url).spawn()

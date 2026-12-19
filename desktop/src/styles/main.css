@@ -16,7 +16,7 @@
   --lg-card-bg: rgba(255, 255, 255, 0.56);
   --lg-card-dense-bg: rgba(255, 255, 255, 0.72);
   --lg-bar-bg: rgba(255, 255, 255, 0.5);
-  --lg-dialog-bg: rgba(255, 255, 255, 0.64);
+  --lg-dialog-bg: rgba(255, 251, 252, 0.97);
   --lg-well-bg: rgba(255, 226, 235, 0.56);
   --lg-btn-bg: rgba(255, 255, 255, 0.58);
 
@@ -454,6 +454,7 @@ dialog.app-dialog {
   border: 1.5px solid rgba(255, 255, 255, 0.85);
   border-radius: 28px;
   background-color: var(--lg-dialog-bg);
+  background-image: linear-gradient(135deg, #ffffffb3, transparent 36%, #ffe6ef33);
   backdrop-filter: url(#lg-refract-dialog) blur(10px) saturate(1.85) brightness(1.04);
   -webkit-backdrop-filter: url(#lg-refract-dialog) blur(10px) saturate(1.85) brightness(1.04);
   color: var(--fg);
@@ -520,9 +521,9 @@ dialog.app-dialog::backdrop {
 }
 
 dialog.app-dialog[open]::backdrop {
-  background-color: rgba(48, 26, 36, 0.24);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: rgba(48, 26, 36, 0.35);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   transition-duration: var(--dur-dialog);
 }
 

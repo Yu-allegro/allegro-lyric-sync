@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Download, FolderOpen } from 'lucide-vue-next'
+import { downloadableModels } from '../modelCredits'
 import catalog from '../../../allegro_lyric_sync/model_catalog.json'
 import { useProjectStore } from '../stores/project'
 
@@ -16,14 +17,6 @@ const profiles = [
   ['models', '仅下载模型', '沿用当前 Python'],
   ['cpu', 'CPU 快速预览', 'Python、FFmpeg 与 CPU 依赖'],
   ['cuda', 'NVIDIA 完整环境', 'CUDA 12.8 版 PyTorch 和 OWSM 独立环境'],
-] as const
-const options = [
-  ['omni', 'omniASR 300M', '所有模式 · 歌词对齐'],
-  ['owsm', 'OWSM CTC 1B', '完整模式 · 锚点定位'],
-  ['separator', 'BS-PolarFormer', '完整模式 · 人声分离，含 MSST 源码'],
-  ['pitch', 'RMVPE', '可选 · 音高分析'],
-  ['qwen', 'Qwen3 ForcedAligner', '可选 · 低置信行校准'],
-  ['mms', 'MMS Karaoke', '可选 · 日语歌唱校准'],
 ] as const
 const profile = ref<Profile>(store.runtime?.pythonPath ? 'models' : 'cpu')
 const keys = ref<Key[]>(profile.value === 'cpu' ? ['omni'] : [])
@@ -98,11 +91,11 @@ async function stop() {
     <p v-else-if="profile === 'cuda'">需要兼容 CUDA 12.8 的 NVIDIA 驱动。安装器不会更改显卡驱动。</p>
     <h2>02　按需下载</h2>
     <div class="grid grid-cols-2 gap-2">
-      <label v-for="[id, name, detail] in options" :key="id" class="choice">
+      <label v-for="{ id, name, detail, license } in downloadableModels" :key="id" class="choice">
         <input v-model="keys" type="checkbox" :value="id" />
         <strong>{{ name }}</strong>
         <span class="float-right text-xs">{{ Math.ceil(size(id) / 2 ** 20) }} MiB</span>
-        <small>{{ detail }}</small>
+        <small>{{ license }} · {{ detail }}</small>
       </label>
     </div>
     <label v-if="keys.includes('mms')" class="block mt-2 text-amber-900">

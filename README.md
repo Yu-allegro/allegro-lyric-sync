@@ -38,7 +38,7 @@
 
 ### 启用 MMS 校准（可选）
 
-从 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn) 手动下载以下文件。桌面版把目录建在所选 `.env` 旁，源码版也可放在项目根目录。模型需要 CUDA 和额外显存，遵循 **CC BY-NC-SA 4.0**，仅限非商业使用。
+从 [NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn/tree/2ab2b5f46539ee284703c281f286b01d2410ee12) 手动下载以下文件。桌面版把目录建在所选 `.env` 旁，源码版也可放在项目根目录。模型需要 CUDA 和额外显存，遵循 **CC BY-NC-SA 4.0**，仅限非商业使用。
 
 ```text
 .models/mms-karaoke/
@@ -96,3 +96,17 @@ pnpm tauri build --bundles nsis
 ## 许可与致谢
 
 由 [Y.M.Z](https://github.com/Yu-allegro) 基于 [Everyric2](https://github.com/onpe5679/Everyric2) 开发，采用 [Apache-2.0](LICENSE)。Windows 拖放使用 [TkinterDnD2](allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE)（MIT）。CMUdict 和预训练模型遵循各自的上游许可。
+
+桌面安装包不含模型权重。下表按下载清单锁定的模型卡或来源仓库标注。自行关联的文件请核对实际来源，代码仓库的许可不一定覆盖单独提供的权重。
+
+| 模型与来源 | 上游标注 | 用途与说明 |
+|---|---|---|
+| [omniASR-CTC-300M](https://huggingface.co/facebook/omniASR-CTC-300M/tree/8e35f0cc28fa6099e0c14d56db85ce0423baa691) | Apache-2.0 | Meta · 所有模式的歌词对齐 |
+| [OWSM CTC v4 1B](https://huggingface.co/espnet/owsm_ctc_v4_1B/tree/6075bf3d42e6037d1ef7abd7c5558ade886e6eaa) | CC BY 4.0 | ESPnet · 完整模式的锚点定位，分享时请注明来源 |
+| [BS-PolarFormer](https://huggingface.co/hunterhogan/bs_polarformer/tree/57fcf4573ede69b802cce14bf6475267675c44b5) | MIT | 人声分离 · 含 MSST 源码，权重来自 hunterhogan 仓库 |
+| [RMVPE](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/e6d0c1a17da07c33557852f9dfa2bd44cc75737d) | MIT | 可选音高分析 · 按 lj1995 权重仓库标注 |
+| [Qwen3-ForcedAligner-0.6B](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B/tree/c7cbfc2048c462b0d63a45797104fc9db3ad62b7) | Apache-2.0 | Qwen · 可选的低置信行校准 |
+| [MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn/tree/2ab2b5f46539ee284703c281f286b01d2410ee12) | CC BY-NC-SA 4.0 | NextFire · 日语歌唱校准，仅限非商业使用，分享改编需相同方式共享 |
+| [FCPE](https://github.com/CNChTu/FCPE) | MIT | 备用音高分析，按 torchfcpe 项目标注 |
+
+BS-PolarFormer 的 [配置](https://huggingface.co/bgkb/bs_polarformer/tree/9158719ee2173edd480a735764627526506fe4af) 与 [MSST 源码](https://github.com/ZFTurbo/Music-Source-Separation-Training/tree/e247dfe4abc1f17c69dff719207fe045dc04413a) 均标注 MIT。

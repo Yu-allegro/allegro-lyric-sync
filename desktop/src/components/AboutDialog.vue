@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { AudioLines, BookOpen, ExternalLink, X } from 'lucide-vue-next'
+import { modelCredits } from '../modelCredits'
 import { version } from '../../package.json'
 import apache from '../../../LICENSE?raw'
 import dnd from '../../../allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE?raw'
@@ -23,7 +24,7 @@ function show() {
 }
 defineExpose({ show })
 
-async function visit(key: 'project' | 'everyric' | 'mms') {
+async function visit(key: 'project' | 'everyric' | typeof modelCredits[number]['id']) {
   error.value = ''
   try {
     await invoke('open_credit', { key })
@@ -58,14 +59,13 @@ async function visit(key: 'project' | 'everyric' | 'mms') {
         <button class="preview-control" @click="visit('everyric')">上游项目 <ExternalLink /></button>
       </div>
       <div class="row"><div><strong>Tauri · Vue · Pinia</strong><p>桌面窗口、校对界面与工程状态管理</p></div></div>
-      <h3>音频与模型</h3>
-      <div class="row"><div><strong>FFmpeg · BS-PolarFormer</strong><p>音视频解码、人声分离与试听</p></div></div>
-      <div class="row"><div><strong>OWSM CTC · omniASR · Qwen3-ForcedAligner</strong><p>歌词定位、音节细化与低置信行校准</p></div></div>
-      <div class="row"><div><strong>RMVPE · FCPE</strong><p>音高分析</p></div></div>
-      <div class="row">
-        <div><strong>MMS Karaoke</strong> <span class="badge">CC BY-NC-SA 4.0</span>
-          <p>NextFire 日文歌唱校准模型，仅限非商业使用。</p></div>
-        <button class="preview-control" @click="visit('mms')">模型页 <ExternalLink /></button>
+      <div class="row"><div><strong>FFmpeg</strong><p>音视频解码与试听，许可取决于所用构建。</p></div></div>
+      <h3>模型与许可</h3>
+      <p>安装包不含模型权重。以下按下载清单指定的版本或来源仓库标注，自行关联的文件请核对其来源。</p>
+      <div v-for="model in modelCredits" :key="model.id" class="row">
+        <div><strong>{{ model.name }}</strong> <span class="badge">{{ model.license }}</span>
+          <p>{{ model.detail }}</p></div>
+        <button class="preview-control" :aria-label="model.name + ' 来源'" @click="visit(model.id)">来源 <ExternalLink /></button>
       </div>
       <h3><BookOpen class="inline size-4 mr-1" />许可全文</h3>
       <details v-for="item in licenses" :key="item.name">
@@ -78,15 +78,8 @@ async function visit(key: 'project' | 'everyric' | 'mms') {
 
 <style scoped>
 dialog.credits {
-  --lg-dialog-bg: rgba(255, 251, 252, 0.97);
   max-width: min(690px, calc(100vw - 32px));
   overflow: hidden;
-  background-image: linear-gradient(135deg, #ffffffb3, transparent 36%, #ffe6ef33);
-}
-dialog.credits[open]::backdrop {
-  background-color: rgba(48, 26, 36, 0.35);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 article { max-height: min(68vh, 640px); }
 button, summary { cursor: pointer; }
