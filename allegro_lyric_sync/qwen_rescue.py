@@ -90,6 +90,12 @@ def find_qwen_model_path() -> Path | None:
             return candidate
 
     local_default = default_qwen_model_dir()
+    # The desktop runtime is bundled separately from the user's model directory.
+    if env_file := os.environ.get("ALLEGRO_SYNC_ENV"):
+        candidate = Path(env_file).resolve().parent / ".models" / local_default.name
+        if _has_model_files(candidate):
+            return candidate
+
     if _has_model_files(local_default):
         return local_default
 

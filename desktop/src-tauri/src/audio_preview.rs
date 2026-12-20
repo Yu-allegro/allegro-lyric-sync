@@ -287,6 +287,8 @@ fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<Wavef
         "24000",
         "-c:a",
         "pcm_s16le",
+        "-f",
+        "wav",
         &tmp_str,
     ]);
     #[cfg(windows)]
@@ -311,6 +313,25 @@ fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<Wavef
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_transcodes_mkv_and_reuses_cached_wav() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("试听.mkv");
+        let ffmpeg = find_ffmpeg();
+        assert!(Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "sine=duration=0.2", "-c:a", "pcm_s16le"])
+            .arg(&source)
+            .status().unwrap().success());
+        let media = source.to_str().unwrap();
+        let preview = prepare_preview_audio(media, tmp.path(), &ffmpeg).unwrap();
+        assert!(preview.peaks.iter().any(|&peak| peak > 0.0));
+        let wav = fs::read(&preview.wav_path).unwrap();
+        let info = parse_pcm16_wav_info(&wav).unwrap();
+        assert_eq!((info.sample_rate, info.channels), (24000, 1));
+        let cached = prepare_preview_audio(media, tmp.path(), "missing-ffmpeg").unwrap();
+        assert_eq!(cached.peaks, preview.peaks);
+    }
 
     #[test]
     fn vocal_cache_tracks_media_and_limits_history() {

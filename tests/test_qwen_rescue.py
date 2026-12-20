@@ -9,10 +9,26 @@ from allegro_lyric_sync.pipeline import LyricSyncPipeline
 from allegro_lyric_sync.qwen_rescue import (
     QwenRescueConfig,
     build_rescue_windows,
+    find_qwen_model_path,
     map_aligned_items_to_lines,
     rescue_low_confidence_lines,
     select_rescue_indices,
 )
+
+
+def test_desktop_qwen_directory_priority(tmp_path, monkeypatch) -> None:
+    model = tmp_path / ".models" / "qwen3-forced-aligner-0.6b"
+    model.mkdir(parents=True)
+    (model / "config.json").write_text("{}")
+    monkeypatch.setenv("ALLEGRO_SYNC_ENV", str(tmp_path / "settings.env"))
+    monkeypatch.delenv("ALLEGRO_QWEN_ALIGNER_DIR", raising=False)
+    assert find_qwen_model_path() == model
+
+    override = tmp_path / "custom"
+    override.mkdir()
+    (override / "config.json").write_text("{}")
+    monkeypatch.setenv("ALLEGRO_QWEN_ALIGNER_DIR", str(override))
+    assert find_qwen_model_path() == override
 
 
 def test_select_rescue_indices_identifies_bad_and_skips_good() -> None:
