@@ -1,6 +1,6 @@
 [package]
 name = "allegro-lyric-sync-desktop"
-version = "0.3.7"
+version = "0.3.8"
 description = "Allegro Lyric Sync 歌词调轴工作台"
 authors = ["Y.M.Z"]
 edition = "2021"

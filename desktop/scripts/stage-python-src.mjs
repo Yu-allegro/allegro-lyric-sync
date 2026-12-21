@@ -10,6 +10,15 @@ const stageRoot = path.join(desktopDir, 'src-tauri', 'resources', 'py-runtime')
 const dstPkg = path.join(stageRoot, 'allegro_lyric_sync')
 
 const EXCLUDED_DIRS = new Set(['_vendor', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache'])
+const EXCLUDED_FILES = new Set([
+  'gui.py',
+  'ui_theme.py',
+  'ui_widgets.py',
+  'dragdrop.py',
+  'timeline_view.py',
+  'project_actions.py',
+  'project_view.py',
+])
 const EXCLUDED_EXTS = new Set(['.pyc', '.pyo'])
 
 let fileCount = 0
@@ -24,6 +33,7 @@ function copyFiltered(srcDir, dstDir) {
       continue
     }
     if (!entry.isFile()) continue
+    if (srcDir === srcPkg && EXCLUDED_FILES.has(entry.name)) continue
     const ext = path.extname(entry.name).toLowerCase()
     if (EXCLUDED_EXTS.has(ext)) continue
     const srcFile = path.join(srcDir, entry.name)

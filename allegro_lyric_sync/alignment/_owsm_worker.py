@@ -136,8 +136,7 @@ def run(request_path: Path, response_path: Path) -> int:
     # only the original fp32 checkpoint is available.
     model_file = exp_dir / MODEL_FILE_NAME
     bf16_file = exp_dir / (MODEL_FILE_NAME + BF16_SUFFIX)
-    bf16_direct = dtype == "bfloat16" and bf16_file.is_file()
-    if bf16_direct:
+    if bf16_file.is_file() and (dtype == "bfloat16" or not model_file.is_file()):
         model_file = bf16_file
     # 지금은 어느 경로든 **CPU에서 짓고 CPU에서 state dict를 적재한 뒤** GPU로 옮긴다.
     # bf16 경로에서 GPU에 바로 지으면 카드에서 모델(2GB)+state dict(1.9GB)가 겹치는데,
@@ -287,7 +286,7 @@ def run(request_path: Path, response_path: Path) -> int:
     out_lines: list[dict[str, Any]] = [
         {"segs": [], "total_chars": total, "matched_chars": 0, "tokens": 0} for total in line_totals
     ]
-    for span, (line_index, covered) in zip(token_spans, token_owners):
+    for span, (line_index, covered) in zip(token_spans, token_owners, strict=True):
         start_sec = float(span.start) * ratio
         end_sec = float(span.end) * ratio
         entry = out_lines[line_index]

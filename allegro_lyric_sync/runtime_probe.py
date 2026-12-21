@@ -84,7 +84,7 @@ def probe() -> dict:
     files = []
     if snapshot:
         exp = snapshot / "exp" / owsm.EXP_DIR_NAME
-        files = [exp / owsm.MODEL_FILE_NAME, exp / "config.yaml",
+        files = [owsm._resolve_weight_file(snapshot), exp / "config.yaml",
                  snapshot / "data/token_list/bpe_unigram50000/bpe.model"]
     add("owsm", "OWSM CTC v4 1B", "heavy", snapshot, files,
         [] if snapshot else ["请关联包含 espnet/owsm_ctc_v4_1B 的 HF hub"])

@@ -146,6 +146,7 @@ fn bootstrap(app: &AppHandle, root: &Path) -> Result<PathBuf, String> {
         if !verified(&uv, UV_SHA) {
             return Err("uv 程序校验失败".into());
         }
+        let _ = fs::remove_file(&wheel);
     }
     let python = root.join("bootstrap/Scripts/python.exe");
     if !python.is_file() {
@@ -159,6 +160,18 @@ fn bootstrap(app: &AppHandle, root: &Path) -> Result<PathBuf, String> {
     Ok(python)
 }
 
+fn commit_install(
+    root: &Path,
+    profile: &str,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    save()?;
+    if profile == "cuda" {
+        let _ = fs::remove_dir_all(root.join("runtime-cuda/worker"));
+    }
+    Ok(())
+}
+
 fn configure(settings: &mut DesktopSettings, root: &Path, profile: &str, keys: &[String]) {
     if profile != "models" {
         let runtime = root.join(format!("runtime-{profile}"));
@@ -170,7 +183,7 @@ fn configure(settings: &mut DesktopSettings, root: &Path, profile: &str, keys: &
             settings.model_paths.insert(
                 "worker".into(),
                 runtime
-                    .join("worker/Scripts/python.exe")
+                    .join("main/Scripts/python.exe")
                     .display()
                     .to_string(),
             );
@@ -261,7 +274,9 @@ pub fn install(
         }
         let mut settings = python_runner::load_desktop_settings(app);
         configure(&mut settings, &root, &profile, &keys);
-        python_runner::save_desktop_settings(app, &settings)
+        commit_install(&root, &profile, || {
+            python_runner::save_desktop_settings(app, &settings)
+        })
     })();
     *setup.0.lock().unwrap() = Active::default();
     result
@@ -270,6 +285,23 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_committed_cuda_install_removes_legacy_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let worker = root.path().join("runtime-cuda/worker/Scripts");
+        fs::create_dir_all(&worker).unwrap();
+        assert!(commit_install(root.path(), "cuda", || Err("disk full".into())).is_err());
+        for profile in ["cpu", "models"] {
+            commit_install(root.path(), profile, || Ok(())).unwrap();
+        }
+        commit_install(root.path(), "cuda", || {
+            assert!(worker.exists());
+            Ok(())
+        })
+        .unwrap();
+        assert!(!worker.exists());
+    }
 
     #[test]
     fn models_only_keeps_interpreter_and_other_paths() {
@@ -288,5 +320,14 @@ mod tests {
         assert_eq!(s.model_paths["worker"], "old");
         assert!(Path::new(&s.model_paths["pitch"]).ends_with("pitch/rmvpe.pt"));
         assert!(Path::new(&s.model_paths["omni"]).ends_with("models/hub"));
+    }
+
+    #[test]
+    fn cuda_profile_uses_single_main_interpreter_for_worker() {
+        let mut s = DesktopSettings::default();
+        configure(&mut s, Path::new("root"), "cuda", &["owsm".into()]);
+        let expected = Path::new("root").join("runtime-cuda/main/Scripts/python.exe");
+        assert_eq!(Path::new(&s.python_path_override), expected);
+        assert_eq!(Path::new(&s.model_paths["worker"]), expected);
     }
 }

@@ -31,7 +31,7 @@
 | 使用场景 | 所需模型 | 说明 |
 | --- | --- | --- |
 | 快速预览 `fast` | omniASR-CTC-300M（约 1.2 GB） | 直接对齐原音频，跳过人声分离和 MMS |
-| 完整打轴 `heavy` | 在 omniASR 基础上增加 bs-polarformer-fp16（约 98 MB）和 OWSM CTC v4 1B 含独立环境（约 12.2 GB） | 分离人声、定位行首，再做两遍细化。合成歌声建议选此模式 |
+| 完整打轴 `heavy` | 在 omniASR 基础上增加 bs-polarformer-fp16（约 98 MB）和 OWSM CTC v4 1B。自 v0.3.8 起，桌面托管的 NVIDIA 环境共用 Python 依赖，OWSM 转换时需同时容纳原始和 BF16 权重 | 分离人声、定位行首，再做两遍细化。合成歌声建议选此模式 |
 | 日文演唱校准 | MMS Karaoke（可选） | 在完整流程中结合人声、罗马音和行首锚点修正时间 |
 | 低置信度复核 | Qwen3-ForcedAligner-0.6B（可选，约 1.7 GB） | 需安装 `qwen-asr`，模型不可用时跳过 |
 | 旋律分析 | RMVPE（可选，约 173 MB） | 缺失时回退到 FCPE |

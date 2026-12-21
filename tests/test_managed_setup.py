@@ -1,6 +1,7 @@
 import hashlib
 import io
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -114,3 +115,143 @@ def test_oom_does_not_override_cancel_or_hide_other_errors(monkeypatch):
     with pytest.raises(ValueError, match="missing song"):
         job_process.run_resilient(engine)
     retry.assert_not_called()
+
+
+def test_packages_drop_torchvision_merge_espnet_and_gate_qwen():
+    cuda_base = managed_setup.packages("cuda", include_qwen=False)
+    assert not any("torchvision" in p for p in cuda_base)
+    assert "espnet==202609" in cuda_base
+    assert "sentencepiece==0.2.1" in cuda_base
+    assert "qwen-asr==0.0.6" not in cuda_base
+
+    cuda_qwen = managed_setup.packages("cuda", include_qwen=True)
+    assert "qwen-asr==0.0.6" in cuda_qwen
+
+    cpu_base = managed_setup.packages("cpu", include_qwen=False)
+    assert not any("torchvision" in p for p in cpu_base)
+    assert "espnet==202609" not in cpu_base
+    assert "qwen-asr==0.0.6" not in cpu_base
+
+
+def test_runtime_ready_uses_json_marker_and_tracks_qwen(tmp_path):
+    import json
+
+    runtime = tmp_path / "runtime-cuda"
+    (runtime / "main/Scripts").mkdir(parents=True)
+    (runtime / "main/Scripts/python.exe").write_bytes(b"py")
+    (runtime / "main/Scripts/ffmpeg.exe").write_bytes(b"ff")
+    marker = runtime / ".verified"
+    script_hash = managed_setup.digest(Path(managed_setup.__file__))
+
+    # Old non-JSON marker format should trigger re-verify
+    marker.write_text(script_hash, encoding="ascii")
+    assert not managed_setup.runtime_ready(tmp_path, "cuda")
+
+    marker.write_text(json.dumps({"script": script_hash, "qwen": False}), encoding="utf8")
+    assert managed_setup.runtime_ready(tmp_path, "cuda", include_qwen=False)
+    assert not managed_setup.runtime_ready(tmp_path, "cuda", include_qwen=True)
+
+    marker.write_text(json.dumps({"script": script_hash, "qwen": True}), encoding="utf8")
+    assert managed_setup.runtime_ready(tmp_path, "cuda", include_qwen=True)
+
+
+def test_owsm_bf16_skips_fp32_download_and_space(tmp_path, monkeypatch):
+    import json
+
+    item = next(e for e in managed_setup.CATALOG["owsm"] if managed_setup.is_owsm_fp32(e))
+    fp32 = tmp_path / "models" / item["path"]
+    bf16 = managed_setup.owsm_bf16_path(fp32)
+    bf16.parent.mkdir(parents=True)
+    bf16.write_bytes(b"bf16")
+    bf16.with_suffix(".json").write_text(json.dumps({
+        "source": item["sha256"], "sha256": managed_setup.digest(bf16),
+    }))
+    fp32.write_bytes(b"stale")
+    part = fp32.with_name(fp32.name + ".part")
+    part.write_bytes(b"partial")
+
+    download_mock = Mock()
+    monkeypatch.setattr(managed_setup, "download", download_mock)
+    managed_setup.install_models(tmp_path / "models", ["owsm"])
+    assert not fp32.exists()
+    assert not part.exists()
+    called_paths = [call.args[1] for call in download_mock.call_args_list]
+    assert fp32 not in called_paths
+    assert len(called_paths) == len(managed_setup.CATALOG["owsm"]) - 1
+
+    # Verify disk usage check counts 0 bytes for the already-present bf16 OWSM weight
+    other_total = sum(
+        e["size"] for e in managed_setup.CATALOG["owsm"] if not managed_setup.is_owsm_fp32(e)
+    )
+    monkeypatch.setattr(
+        managed_setup.shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(free=other_total + 256 * managed_setup.BLOCK),
+    )
+    managed_setup.main([str(tmp_path), "models", "owsm"])
+
+
+def test_convert_owsm_bf16_keeps_fp32_on_failure(tmp_path, monkeypatch):
+    fp32 = tmp_path / managed_setup.OWSM_FP32_NAME
+    fp32.write_bytes(b"fp32-data")
+    bf16 = managed_setup.owsm_bf16_path(fp32)
+    part = bf16.with_name(bf16.name + ".part")
+
+    def fail_run(*args):
+        part.write_bytes(b"broken")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(managed_setup, "run", fail_run)
+    assert not managed_setup.convert_owsm_bf16(tmp_path / "python.exe", fp32)
+    assert fp32.read_bytes() == b"fp32-data"
+    assert not part.exists()
+    assert not bf16.exists()
+
+
+def test_bad_bf16_preserves_original_if_conversion_fails(tmp_path, monkeypatch):
+    fp32 = tmp_path / managed_setup.OWSM_FP32_NAME
+    fp32.write_bytes(b"original")
+    item = dict(asset(b"original"), path=fp32.name)
+    monkeypatch.setitem(managed_setup.CATALOG, "owsm", [item])
+    bf16 = managed_setup.owsm_bf16_path(fp32)
+    bf16.write_bytes(b"bf16")
+    monkeypatch.setattr(managed_setup, "run", Mock(side_effect=RuntimeError("failed")))
+    managed_setup.install_models(tmp_path, ["owsm"], sys.executable)
+    assert fp32.read_bytes() == b"original"
+    assert not bf16.exists()
+
+
+def test_real_conversion_detects_same_size_corruption(tmp_path):
+    import torch
+
+    fp32 = tmp_path / managed_setup.OWSM_FP32_NAME
+    tensor = torch.arange(10, dtype=torch.float32)
+    torch.save({"weight": tensor}, fp32)
+    source = managed_setup.digest(fp32)
+    assert managed_setup.convert_owsm_bf16(sys.executable, fp32)
+    assert not fp32.exists()
+    bf16 = managed_setup.owsm_bf16_path(fp32)
+    assert torch.equal(torch.load(bf16, weights_only=True)["weight"], tensor.bfloat16())
+    assert managed_setup.verified_bf16(fp32, source)
+    assert not managed_setup.verified_bf16(fp32, "wrong-source")
+    bf16.write_bytes(b"x" * bf16.stat().st_size)
+    assert not managed_setup.verified_bf16(fp32, source)
+
+
+def test_failed_model_install_preserves_worker(tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime-cuda"
+    worker = runtime / "worker/Scripts/python.exe"
+    worker.parent.mkdir(parents=True)
+    worker.write_bytes(b"old")
+    scripts = runtime / "main/Scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "python.exe").touch()
+    binaries = runtime / "main/Lib/site-packages/imageio_ffmpeg/binaries"
+    binaries.mkdir(parents=True)
+    (binaries / "ffmpeg.exe").touch()
+    monkeypatch.setattr(managed_setup, "run", Mock())
+    monkeypatch.setattr(managed_setup, "install_models", Mock(side_effect=OSError("offline")))
+    monkeypatch.setattr(managed_setup.shutil, "disk_usage", lambda _: SimpleNamespace(free=2**40))
+    with pytest.raises(OSError, match="offline"):
+        managed_setup.main([str(tmp_path), "cuda", "owsm"])
+    assert worker.read_bytes() == b"old"

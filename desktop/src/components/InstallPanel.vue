@@ -16,7 +16,7 @@ type Progress = { label: string; done?: number; total?: number }
 const profiles = [
   ['models', '仅下载模型', '沿用当前 Python'],
   ['cpu', 'CPU 快速预览', 'Python、FFmpeg 与 CPU 依赖'],
-  ['cuda', 'NVIDIA 完整环境', 'CUDA 12.8 版 PyTorch 和 OWSM 独立环境'],
+  ['cuda', 'NVIDIA 完整环境', 'CUDA 12.8 版 PyTorch、人声分离与 OWSM 对齐环境'],
 ] as const
 const profile = ref<Profile>(store.runtime?.pythonPath ? 'models' : 'cpu')
 const keys = ref<Key[]>(profile.value === 'cpu' ? ['omni'] : [])
@@ -28,7 +28,7 @@ const progress = ref<Progress>({ label: '' })
 const size = (key: Key) => catalog[key].reduce((sum, item) => sum + item.size, 0)
 const total = computed(() => keys.value.reduce((sum, key) => sum + size(key), 0))
 const gib = (bytes: number) => (bytes / 2 ** 30).toFixed(2)
-const reservation = computed(() => ({ models: 0, cpu: 3, cuda: 24 })[profile.value])
+const reservation = computed(() => ({ models: 0, cpu: 2, cuda: 12 })[profile.value])
 const valid = computed(() => directory.value && (profile.value !== 'models' ||
   (keys.value.length && store.runtime?.pythonPath)) && (!keys.value.includes('mms') || consent.value))
 watch(profile, mode => {

@@ -71,6 +71,7 @@ MODEL_ID = "espnet/owsm_ctc_v4_1B"
 ADAPTER_NAME = "owsm-ctc-v4-1b"
 EXP_DIR_NAME = "s2t_train_owsmctc_ebf27_conv2d8_size1024_mel128_bs320_raw_bpe50000"
 MODEL_FILE_NAME = "valid.total_count.ave_5best.till70epoch.pth"
+BF16_MODEL_FILE_NAME = f"{MODEL_FILE_NAME}.bf16.pth"
 
 ALIGN_CHUNK_OVERLAP_SEC = 5.0
 DEFAULT_DTYPE = "bfloat16"  # 벤치 채택 구성(owsm-ctc-v4-1b-bf16)과 동일 — 모듈 docstring 참고
@@ -109,12 +110,21 @@ def _default_owsm_python() -> Path:
     return root / "bin" / "python3"
 
 
+def _resolve_weight_file(snapshot: Path) -> Path:
+    exp = snapshot / "exp" / EXP_DIR_NAME
+    bf16 = exp / BF16_MODEL_FILE_NAME
+    return bf16 if bf16.is_file() and bf16.stat().st_size > 0 else exp / MODEL_FILE_NAME
+
+
 def _find_snapshot() -> Path | None:
     """``espnet/owsm_ctc_v4_1B`` 스냅샷 루트를 HF 캐시에서 찾는다. 없으면 ``None``."""
-    match = find_cached_file(MODEL_ID, f"exp/{EXP_DIR_NAME}/{MODEL_FILE_NAME}")
+    match = (
+        find_cached_file(MODEL_ID, f"exp/{EXP_DIR_NAME}/{BF16_MODEL_FILE_NAME}")
+        or find_cached_file(MODEL_ID, f"exp/{EXP_DIR_NAME}/{MODEL_FILE_NAME}")
+    )
     if match is None:
         return None
-    # match == .../snapshots/<hash>/exp/<EXP_DIR_NAME>/<MODEL_FILE_NAME>
+    # match == .../snapshots/<hash>/exp/<EXP_DIR_NAME>/<weight_file>
     # parents[0]=EXP_DIR_NAME, [1]="exp", [2]=스냅샷 루트(<hash>)
     return match.parents[2]
 
@@ -200,7 +210,7 @@ def _build_sync_results(
     interpolated = _interpolate_line_times(line_times, audio_length)
     results: list[SyncResult] = []
     all_words: list[WordTimestamp] = []
-    for line, (start, end), segs in zip(lyrics, interpolated, line_segments):
+    for line, (start, end), segs in zip(lyrics, interpolated, line_segments, strict=True):
         results.append(
             SyncResult(
                 line_number=line.line_number,
@@ -388,7 +398,7 @@ class OwsmEngine(BaseAlignmentEngine):
 # (b) 나중에 상주 서브프로세스(요청마다 새로 안 띄우는 워커)로 바뀔 때 이 접근자 이름을
 # 그대로 쓸 수 있도록 래퍼 캐싱 자체는 넣어 둔다 — 실제 적재 비용 절감은 이번 변경
 # 범위에 없다(보고 참고).
-_shared_owsm_engines: dict[tuple[str | None, str | None], "OwsmEngine"] = {}
+_shared_owsm_engines: dict[tuple[str | None, str | None], OwsmEngine] = {}
 _shared_owsm_lock = threading.Lock()
 
 
@@ -398,7 +408,7 @@ def _owsm_cache_key(config: AlignmentSettings | None) -> tuple[str | None, str |
     return (owsm_python_path, owsm_dtype)
 
 
-def get_shared_owsm_engine(config: AlignmentSettings | None = None) -> "OwsmEngine":
+def get_shared_owsm_engine(config: AlignmentSettings | None = None) -> OwsmEngine:
     """웜 캐시된 OwsmEngine 래퍼를 돌려준다. warm_models가 꺼져 있으면 매번 새 인스턴스
     (기존 동작). 실제 적재 비용 절감에 대해서는 위 모듈 수준 주석의 한계 설명 참고."""
     from allegro_lyric_sync.config.settings import get_settings
