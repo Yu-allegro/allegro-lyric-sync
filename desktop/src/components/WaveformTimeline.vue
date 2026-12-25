@@ -855,7 +855,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="wave-panel studio-card studio-card-dense p-3.5 flex flex-col gap-2.5"
+    class="wave-panel studio-card studio-card-dense p-[var(--pad-card-dense)] flex flex-col gap-[var(--space-3)]"
     aria-label="波形与字幕时间轴"
   >
     <audio
@@ -869,13 +869,13 @@ onBeforeUnmount(() => {
       @ended="useVocals && finishLine()"
     />
 
-    <!-- 顶部控制条 -->
+    <!-- 播放、试听模式与缩放 -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           :disabled="!store.audioSrc"
-          class="btn-tactile inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] border border-white/85 px-3 py-1 text-[12.5px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_2px_8px_-2px_rgba(191,63,107,0.24)]"
+          class="btn-tactile ctrl-sm gap-1.5 rounded-full bg-[var(--accent-soft)] border border-white/85 px-2.5 font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_2px_8px_-2px_rgba(191,63,107,0.24)]"
           title="播放当前选中句 (Space)"
           @click="store.playActiveLine()"
         >
@@ -886,7 +886,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.audioSrc"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1.5 rounded-full px-2.5 font-medium disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
           title="从播放指针位置连续试听"
           @click="store.playContinuousFromPlayhead()"
         >
@@ -897,31 +897,35 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!store.isPlaying"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] hover:border-[var(--danger-border)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-2.5 font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] hover:border-[var(--danger-border)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
           @click="store.stopAudio()"
         >
           <Square class="h-3 w-3 fill-current" />
           停止
         </button>
 
-        <button type="button" class="preview-control" :aria-pressed="store.wordMode"
+        <span class="toolbar-divider" aria-hidden="true" />
+        <button type="button" class="btn-tactile btn-toggle-studio ctrl-sm" :aria-pressed="store.wordMode"
           @click="store.stopAudio(); store.wordMode = !store.wordMode">逐字校轴</button>
-        <select v-model.number="store.playbackRate" class="preview-control" aria-label="试听倍速" title="逗号减速，句号加速">
+        <select v-model.number="store.playbackRate" class="studio-select-sm" aria-label="试听倍速" title="逗号减速，句号加速">
           <option v-for="rate in rates" :key="rate" :value="rate">{{ rate }}×</option>
         </select>
-        <button type="button" class="preview-control" :aria-pressed="store.loopActiveLine"
+        <button type="button" class="btn-tactile btn-toggle-studio ctrl-sm" :aria-pressed="store.loopActiveLine"
           title="仅循环单句试听（L）" @click="store.loopActiveLine = !store.loopActiveLine">单句循环</button>
         <template v-if="vocals">
-          <select v-model="waveMode" class="preview-control" aria-label="波形显示">
+          <select v-model="waveMode" class="studio-select-sm" aria-label="波形显示">
             <option value="both">叠加波形</option>
             <option value="mix">原曲波形</option>
             <option value="vocals">人声波形</option>
           </select>
-          <button type="button" class="preview-control" :aria-pressed="useVocals"
+          <button type="button" class="btn-tactile btn-toggle-studio ctrl-sm" :aria-pressed="useVocals"
             title="切换原曲与纯人声试听" @click="switchSource">{{ useVocals ? '听人声' : '听原曲' }}</button>
         </template>
+      </div>
+
+      <div class="flex items-center gap-2">
         <span
-          class="lg-well ml-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-semibold text-[var(--pink)] tabular-nums"
+          class="lg-well ctrl-sm gap-1.5 rounded-full px-2.5 font-semibold text-[var(--pink)] tabular-nums"
           title="当前播放指针位置"
         >
           <span
@@ -931,128 +935,7 @@ onBeforeUnmount(() => {
           />
           {{ formatMsTs(store.playhead) }}
         </span>
-      </div>
-
-      <!-- 微调与对齐组 -->
-      <div v-if="!store.wordMode" class="flex flex-wrap items-center gap-1.5 text-[12px]">
-        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
-          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">开始</span>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(-0.05, 0)"
-          >
-            -50ms
-          </button>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(0.05, 0)"
-          >
-            +50ms
-          </button>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
-            title="将开始时间对齐到当前指针 ([)"
-            @click="store.snapActiveBoundary('start')"
-          >
-            对齐指针
-            <kbd class="studio-kbd">[</kbd>
-          </button>
-        </div>
-
-        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
-          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">结束</span>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(0, -0.05)"
-          >
-            -50ms
-          </button>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(0, 0.05)"
-          >
-            +50ms
-          </button>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
-            title="将结束时间对齐到当前指针 (])"
-            @click="store.snapActiveBoundary('end')"
-          >
-            对齐指针
-            <kbd class="studio-kbd">]</kbd>
-          </button>
-        </div>
-
-        <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
-          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">整句</span>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(-0.05, -0.05)"
-          >
-            -50ms
-          </button>
-          <button
-            type="button"
-            :disabled="store.activeIndex === null"
-            class="btn-tactile rounded-full px-1.5 py-0.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
-            @click="store.nudgeActiveLine(0.05, 0.05)"
-          >
-            +50ms
-          </button>
-        </div>
-      </div>
-
-      <!-- 空隙填充 / 偏移 / 缩放 -->
-      <div v-if="!store.wordMode" class="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          :disabled="store.selectedIndices.length < 2"
-          class="btn-tactile inline-flex items-center gap-1 rounded-full border border-[var(--mint-border)] bg-[var(--mint-soft)] backdrop-blur-sm px-3 py-1 text-[12px] font-semibold text-[var(--success)] hover:bg-[#dbf2e8] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
-          title="将多选或框选范围内的相邻句间空隙一键接上"
-          @click="store.fillSelectedGaps()"
-        >
-          <Sparkles class="h-3.5 w-3.5" />
-          填充选中空隙
-          <span v-if="store.selectedAdjacentGapCount > 0" class="tabular-nums">
-            ({{ store.selectedAdjacentGapCount }})
-          </span>
-        </button>
-
-        <button
-          type="button"
-          :disabled="!store.segments.length"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium disabled:opacity-45 cursor-pointer"
-          @click="emit('openGapFill')"
-        >
-          <Wand2 class="h-3.5 w-3.5 text-[var(--accent)]" />
-          批量填补空隙…
-        </button>
-
-        <button
-          type="button"
-          :disabled="!store.segments.length"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium disabled:opacity-45 cursor-pointer"
-          @click="emit('openShift')"
-        >
-          <ArrowLeftRight class="h-3.5 w-3.5 text-[var(--accent)]" />
-          整体偏移…
-        </button>
-
-        <label class="inline-flex items-center gap-1.5 text-[12px] text-[var(--fg-secondary)] ml-1">
+        <label v-if="!store.wordMode" class="ctrl-sm gap-1.5 text-[var(--fg-secondary)]">
           <ZoomIn class="h-3.5 w-3.5" />
           <input
             v-model.number="pxPerSec"
@@ -1067,10 +950,131 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 微调与批量操作 -->
+    <div v-if="!store.wordMode" class="flex flex-wrap items-center justify-between gap-2 -mt-[var(--space-2)]">
+      <div class="flex flex-wrap items-center gap-1.5 text-[length:var(--text-xs)]">
+        <div class="lg-well ctrl-sm rounded-full px-1 gap-0.5">
+          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">开始</span>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(-0.05, 0)"
+          >
+            -50ms
+          </button>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(0.05, 0)"
+          >
+            +50ms
+          </button>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile inline-flex items-center gap-1 rounded-full h-[22px] px-1.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
+            title="将开始时间对齐到当前指针 ([)"
+            @click="store.snapActiveBoundary('start')"
+          >
+            对齐指针
+            <kbd class="studio-kbd">[</kbd>
+          </button>
+        </div>
+
+        <div class="lg-well ctrl-sm rounded-full px-1 gap-0.5">
+          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">结束</span>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(0, -0.05)"
+          >
+            -50ms
+          </button>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(0, 0.05)"
+          >
+            +50ms
+          </button>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile inline-flex items-center gap-1 rounded-full h-[22px] px-1.5 font-medium text-[var(--accent)] hover:bg-white/80 disabled:opacity-40 cursor-pointer"
+            title="将结束时间对齐到当前指针 (])"
+            @click="store.snapActiveBoundary('end')"
+          >
+            对齐指针
+            <kbd class="studio-kbd">]</kbd>
+          </button>
+        </div>
+
+        <div class="lg-well ctrl-sm rounded-full px-1 gap-0.5">
+          <span class="px-1.5 text-[var(--fg-secondary)] font-medium">整句</span>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(-0.05, -0.05)"
+          >
+            -50ms
+          </button>
+          <button
+            type="button"
+            :disabled="store.activeIndex === null"
+            class="btn-tactile rounded-full h-[22px] px-1.5 hover:bg-white/80 disabled:opacity-40 cursor-pointer tabular-nums"
+            @click="store.nudgeActiveLine(0.05, 0.05)"
+          >
+            +50ms
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          :disabled="store.selectedIndices.length < 2"
+          class="btn-tactile ctrl-sm gap-1 rounded-full border border-[var(--mint-border)] bg-[var(--mint-soft)] backdrop-blur-sm px-2.5 font-semibold text-[var(--success)] hover:bg-[#dbf2e8] disabled:opacity-45 disabled:pointer-events-none cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+          title="将多选或框选范围内的相邻句间空隙一键接上"
+          @click="store.fillSelectedGaps()"
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+          填充选中空隙
+          <span v-if="store.selectedAdjacentGapCount > 0" class="tabular-nums">
+            ({{ store.selectedAdjacentGapCount }})
+          </span>
+        </button>
+
+        <button
+          type="button"
+          :disabled="!store.segments.length"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-2.5 font-medium disabled:opacity-45 cursor-pointer"
+          @click="emit('openGapFill')"
+        >
+          <Wand2 class="h-3.5 w-3.5 text-[var(--accent)]" />
+          批量填补空隙…
+        </button>
+
+        <button
+          type="button"
+          :disabled="!store.segments.length"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-2.5 font-medium disabled:opacity-45 cursor-pointer"
+          @click="emit('openShift')"
+        >
+          <ArrowLeftRight class="h-3.5 w-3.5 text-[var(--accent)]" />
+          整体偏移…
+        </button>
+      </div>
+    </div>
+
     <!-- 缺音频温和提示条 -->
     <div
       v-if="store.waveformError || !store.mediaExists"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-soft)] backdrop-blur-sm px-3.5 py-1.5 text-[12.5px] text-[var(--warning)]"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-soft)] backdrop-blur-sm px-3.5 py-1.5 text-[length:var(--text-xs)] text-[var(--warning)]"
     >
       <div class="flex items-center gap-2 min-w-0">
         <ListMusic class="h-4 w-4 shrink-0" />
@@ -1080,7 +1084,7 @@ onBeforeUnmount(() => {
       </div>
       <button
         type="button"
-        class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer shrink-0"
+        class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-2.5 font-medium cursor-pointer shrink-0"
         @click="store.relinkMedia()"
       >
         <FolderSearch class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -1089,7 +1093,7 @@ onBeforeUnmount(() => {
     </div>
 
     <WordTimeline v-if="store.wordMode" :wave-mode="waveMode" />
-    <div v-show="!store.wordMode" class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
+    <div v-show="!store.wordMode" class="rounded-2xl ring-1 ring-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
       <canvas
         ref="canvasRef"
         class="block w-full select-none touch-none"
@@ -1103,7 +1107,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--fg-muted)]">
+    <div class="flex items-center justify-between gap-2 -mt-[var(--space-2-5)] -mb-[var(--space-3)] whitespace-nowrap text-[length:var(--text-2xs)] leading-tight text-[var(--fg-muted)]">
       <span v-if="store.wordMode">选择字词，拖动波形两侧手柄 · 方向键或按钮微调 10 ms · 连续字词共用边界 · Ctrl+Z 撤销</span>
       <span v-else>
         提示：拖动标尺跳转指针 · 拖动字幕边缘调整起止 · 拖动字幕块整体平移 · 空白处框选可多选句 · Ctrl+滚轮缩放

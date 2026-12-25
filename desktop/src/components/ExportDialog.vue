@@ -189,20 +189,20 @@ async function handleExport(forceOverwrite = false) {
     aria-labelledby="export-title"
     @close="onDialogClose"
   >
-    <div class="p-6 flex flex-col gap-4">
+    <div class="p-[var(--pad-dialog)] flex flex-col gap-[var(--space-5)]">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="export-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
+          <h1 id="export-title" class="text-[length:var(--text-lg)] font-bold tracking-[-0.015em] text-[var(--fg)]">
             字幕轨道与导出
           </h1>
-          <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
+          <p class="mt-0.5 text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
             直接基于当前校对结果导出成品字幕，不触发任何模型推理。
           </p>
         </div>
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-icon-md text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -211,15 +211,15 @@ async function handleExport(forceOverwrite = false) {
 
       <!-- 轨道勾选与排序 -->
       <div class="space-y-1.5">
-        <div class="text-[12.5px] font-semibold text-[var(--fg)]">输出轨道与上下顺序</div>
+        <div class="text-[length:var(--text-xs)] font-semibold text-[var(--fg)]">输出轨道与上下顺序</div>
         <div class="grid grid-cols-2 gap-2">
           <div
             v-for="(key, idx) in trackOrder"
             :key="key"
-            class="flex items-center justify-between rounded-2xl border px-3 py-2 backdrop-blur-sm transition-colors duration-150"
+            class="flex items-center justify-between rounded-[var(--radius-lg)] border px-3 py-2 backdrop-blur-sm transition-colors duration-150"
             :class="enabledTracks.has(key) ? 'bg-[var(--accent-soft)] border-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]' : 'bg-white/45 border-white/70 opacity-75'"
           >
-            <label class="flex items-center gap-2 text-[13px] cursor-pointer">
+            <label class="flex items-center gap-2 text-[length:var(--text-sm)] cursor-pointer">
               <input
                 type="checkbox"
                 :checked="enabledTracks.has(key)"
@@ -235,7 +235,7 @@ async function handleExport(forceOverwrite = false) {
                 type="button"
                 :disabled="idx === 0"
                 aria-label="上移轨道"
-                class="btn-tactile rounded-full p-1 hover:bg-white/80 disabled:opacity-30 cursor-pointer"
+                class="btn-tactile ctrl-sm w-[var(--control-h-sm)] rounded-full hover:bg-white/80 disabled:opacity-30 cursor-pointer"
                 @click="moveTrack(idx, -1)"
               >
                 <ArrowUp class="h-3.5 w-3.5" />
@@ -244,7 +244,7 @@ async function handleExport(forceOverwrite = false) {
                 type="button"
                 :disabled="idx === trackOrder.length - 1"
                 aria-label="下移轨道"
-                class="btn-tactile rounded-full p-1 hover:bg-white/80 disabled:opacity-30 cursor-pointer"
+                class="btn-tactile ctrl-sm w-[var(--control-h-sm)] rounded-full hover:bg-white/80 disabled:opacity-30 cursor-pointer"
                 @click="moveTrack(idx, 1)"
               >
                 <ArrowDown class="h-3.5 w-3.5" />
@@ -256,12 +256,12 @@ async function handleExport(forceOverwrite = false) {
 
       <!-- 格式多选 -->
       <div class="space-y-1.5">
-        <div class="text-[12.5px] font-semibold text-[var(--fg)]">字幕格式</div>
+        <div class="text-[length:var(--text-xs)] font-semibold text-[var(--fg)]">字幕格式</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label
             v-for="fmt in FORMAT_OPTIONS"
             :key="fmt.key"
-            class="btn-tactile flex items-start gap-2 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75"
+            class="btn-tactile flex items-start gap-2 rounded-[var(--radius-lg)] border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75"
             :class="{ 'border-[var(--accent-border)] bg-[var(--accent-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.88)]': selectedFormats.includes(fmt.key) }"
           >
             <input
@@ -271,11 +271,11 @@ async function handleExport(forceOverwrite = false) {
               @change="toggleFormat(fmt.key)"
             />
             <span class="min-w-0">
-              <span class="block text-[13px] font-medium text-[var(--fg)]">
+              <span class="block text-[length:var(--text-sm)] font-medium text-[var(--fg)]">
                 {{ fmt.label }}
-                <span class="text-[11.5px] text-[var(--fg-muted)] tabular-nums">{{ fmt.ext }}</span>
+                <span class="text-[length:var(--text-2xs)] text-[var(--fg-muted)] tabular-nums">{{ fmt.ext }}</span>
               </span>
-              <span class="block text-[11.5px] text-[var(--fg-secondary)]">{{ fmt.hint }}</span>
+              <span class="block text-[length:var(--text-2xs)] text-[var(--fg-secondary)]">{{ fmt.hint }}</span>
             </span>
           </label>
         </div>
@@ -283,18 +283,18 @@ async function handleExport(forceOverwrite = false) {
 
       <!-- 导出目录 -->
       <div class="space-y-1.5">
-        <div class="text-[12.5px] font-semibold text-[var(--fg)]">导出目录</div>
+        <div class="text-[length:var(--text-xs)] font-semibold text-[var(--fg)]">导出目录</div>
         <div class="flex items-center gap-2">
           <input
             v-model="outdir"
             type="text"
             :placeholder="defaultDirHint"
             aria-label="字幕导出目录"
-            class="studio-input flex-1 rounded-xl px-3 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 min-w-0 h-[var(--control-h-md)] rounded-[var(--radius-md)] px-3 text-[length:var(--text-sm)]"
           />
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio ctrl-md gap-1 rounded-full px-3.5 font-medium cursor-pointer shrink-0"
             @click="chooseDirectory"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -306,23 +306,23 @@ async function handleExport(forceOverwrite = false) {
       <!-- 冲突确认 -->
       <div
         v-if="conflicts.length > 0"
-        class="rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3.5 text-[12.5px] text-[var(--warning)] space-y-2"
+        class="rounded-[var(--radius-lg)] border border-[var(--warning-border)] bg-[var(--warning-soft)] p-[var(--pad-card-dense)] text-[length:var(--text-xs)] text-[var(--warning)] space-y-2"
       >
         <div class="font-semibold">目标目录已有同名文件，是否覆盖？</div>
-        <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
+        <ul class="list-disc pl-5 space-y-0.5 text-[length:var(--text-xs)]">
           <li v-for="c in conflicts" :key="c" class="break-all">{{ c }}</li>
         </ul>
         <div class="flex justify-end gap-2 pt-1">
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-full px-3.5 py-1 text-[12px] cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-sm rounded-full px-3.5 cursor-pointer"
             @click="conflicts = []"
           >
             先不覆盖
           </button>
           <button
             type="button"
-            class="btn-tactile rounded-full bg-[var(--warning)] px-3.5 py-1 text-[12px] font-semibold text-white cursor-pointer"
+            class="btn-tactile ctrl-sm rounded-full bg-[var(--warning)] px-3.5 font-semibold text-white cursor-pointer"
             @click="handleExport(true)"
           >
             确认覆盖并导出
@@ -331,23 +331,23 @@ async function handleExport(forceOverwrite = false) {
       </div>
 
       <!-- 错误提示 -->
-      <p v-if="errorMsg" class="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-[12.5px] text-[var(--danger)] font-medium">
+      <p v-if="errorMsg" class="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-[var(--pad-card-dense)] py-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--danger)] font-medium">
         {{ errorMsg }}
       </p>
 
       <!-- 导出结果 -->
       <div
         v-if="exportedFiles.length > 0"
-        class="rounded-2xl border border-[var(--mint-border)] bg-[var(--mint-soft)] p-3.5 text-[12.5px] text-[var(--success)] space-y-2"
+        class="rounded-[var(--radius-lg)] border border-[var(--mint-border)] bg-[var(--mint-soft)] p-[var(--pad-card-dense)] text-[length:var(--text-xs)] text-[var(--success)] space-y-2"
       >
         <div class="font-semibold">已成功导出 {{ exportedFiles.length }} 个文件：</div>
-        <ul class="list-disc pl-5 space-y-0.5 text-[12px]">
+        <ul class="list-disc pl-5 space-y-0.5 text-[length:var(--text-xs)]">
           <li v-for="f in exportedFiles" :key="f" class="break-all">{{ f }}</li>
         </ul>
         <div class="flex justify-end">
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-[12px] font-medium cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-3.5 font-medium cursor-pointer"
             @click="store.openOutputFolder(exportedFiles[0])"
           >
             <FolderOutput class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -359,7 +359,7 @@ async function handleExport(forceOverwrite = false) {
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 font-medium cursor-pointer"
           @click="closeDialog"
         >
           关闭
@@ -367,7 +367,7 @@ async function handleExport(forceOverwrite = false) {
         <button
           type="button"
           :disabled="exporting"
-          class="btn-tactile btn-primary-glass rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-primary-glass ctrl-md rounded-full px-5 font-semibold disabled:opacity-45 cursor-pointer"
           @click="handleExport(false)"
         >
           {{ exporting ? '正在导出…' : '立即导出' }}

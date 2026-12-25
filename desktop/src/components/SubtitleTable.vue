@@ -47,17 +47,17 @@ watch(
   >
     <!-- 筛选与轨道导入栏 -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/70 bg-white/45 backdrop-blur-md px-4 py-2"
+      class="flex flex-wrap items-center justify-between gap-2 border-b border-white/70 bg-white/45 backdrop-blur-md px-3 py-1.5"
     >
       <div class="flex flex-wrap items-center gap-2">
-        <span class="rounded-full bg-white/72 border border-white/85 px-2.5 py-0.5 text-[12.5px] font-semibold text-[var(--fg)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+        <span class="ctrl-sm rounded-full bg-white/72 border border-white/85 px-2.5 font-semibold text-[var(--fg)] tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
           共 {{ store.segments.length }} 句
         </span>
 
         <button
           v-if="store.lowConfidenceCount > 0"
           type="button"
-          class="btn-tactile inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium cursor-pointer"
+          class="btn-tactile ctrl-sm gap-1 rounded-full border px-2.5 font-medium cursor-pointer"
           :class="
             store.lowConfidenceOnly
               ? 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning)]'
@@ -78,13 +78,13 @@ watch(
             type="text"
             placeholder="筛选日文 / 罗马音 / 译文…"
             aria-label="筛选歌词行"
-            class="studio-input w-56 rounded-full pl-8 pr-7 py-1 text-[12.5px]"
+            class="studio-input ctrl-sm w-56 rounded-full pl-8 pr-7"
           />
           <button
             v-if="store.searchQuery"
             type="button"
             aria-label="清除筛选文字"
-            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+            class="ctrl-sm absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
             @click="store.searchQuery = ''"
           >
             <X class="h-3.5 w-3.5" />
@@ -93,10 +93,10 @@ watch(
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-[12px] text-[var(--fg-secondary)] mr-0.5">导入独立轨道：</span>
+        <span class="text-[length:var(--text-xs)] text-[var(--fg-secondary)] mr-0.5">导入独立轨道：</span>
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-3 font-medium cursor-pointer"
           @click="store.importTrack('romaji')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -104,7 +104,7 @@ watch(
         </button>
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-3 font-medium cursor-pointer"
           @click="store.importTrack('zh')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -112,7 +112,7 @@ watch(
         </button>
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-3 font-medium cursor-pointer"
           @click="store.importTrack('en')"
         >
           <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -123,18 +123,18 @@ watch(
 
     <!-- 滚动表格 -->
     <div ref="tableContainerRef" class="flex-1 min-h-0 overflow-auto">
-      <table class="w-full border-collapse text-left">
-        <thead class="sticky top-0 z-10 bg-white/78 backdrop-blur-md border-b border-[var(--border)] text-[12px] font-semibold text-[var(--fg-secondary)]">
+      <table class="w-full border-collapse text-left [overflow-wrap:anywhere]">
+        <thead class="sticky top-0 z-10 bg-white/78 backdrop-blur-md border-b border-[var(--border)] text-[length:var(--text-xs)] font-semibold text-[var(--fg-secondary)]">
           <tr>
-            <th class="w-14 px-3 py-2 text-center">#</th>
-            <th class="w-44 px-3 py-2">起止时间</th>
-            <th class="min-w-[210px] px-3 py-2">日文歌词（只读）</th>
-            <th v-if="activeTracks.romaji" class="min-w-[190px] px-3 py-2">罗马音</th>
-            <th v-if="activeTracks.zh" class="min-w-[190px] px-3 py-2">中文</th>
-            <th v-if="activeTracks.en" class="min-w-[170px] px-3 py-2">英文</th>
+            <th class="w-12 px-2.5 py-1.5 text-center">#</th>
+            <th class="w-40 px-2.5 py-1.5">起止时间</th>
+            <th class="min-w-[160px] px-2.5 py-1.5">日文歌词（只读）</th>
+            <th v-if="activeTracks.romaji" class="min-w-[150px] px-2.5 py-1.5">罗马音</th>
+            <th v-if="activeTracks.zh" class="min-w-[150px] px-2.5 py-1.5">中文</th>
+            <th v-if="activeTracks.en" class="min-w-[140px] px-2.5 py-1.5">英文</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-[var(--border)] text-[13px]">
+        <tbody class="divide-y divide-[var(--border)] text-[length:var(--text-sm)]">
           <tr
             v-for="idx in store.filteredIndices"
             :key="idx"
@@ -152,7 +152,7 @@ watch(
             @click="onRowClick(idx, $event)"
           >
             <td
-              class="px-3 py-2 text-center text-[12px] font-semibold tabular-nums"
+              class="px-2.5 py-1.5 text-center whitespace-nowrap font-semibold tabular-nums"
               :class="store.activeIndex === idx ? 'text-[var(--accent-active)]' : 'text-[var(--fg-secondary)]'"
             >
               <span class="inline-flex items-center justify-center gap-1">
@@ -169,27 +169,27 @@ watch(
                 />
               </span>
             </td>
-            <td class="px-3 py-2 text-[12px] text-[var(--fg-secondary)] tabular-nums whitespace-nowrap">
+            <td class="px-2.5 py-1.5 text-[var(--fg-secondary)] tabular-nums whitespace-nowrap">
               {{ formatMsTs(store.segments[idx].start) }}
               <span class="mx-0.5 text-[var(--fg-muted)]">→</span>
               {{ formatMsTs(store.segments[idx].end) }}
             </td>
-            <td class="px-3 py-2 font-medium text-[var(--fg)]">
+            <td class="px-2.5 py-1.5 font-medium text-[var(--fg)]">
               {{ store.segments[idx].text }}
             </td>
-            <td v-if="activeTracks.romaji" class="px-3 py-2 text-[var(--fg-secondary)]">
+            <td v-if="activeTracks.romaji" class="px-2.5 py-1.5 text-[var(--fg-secondary)]">
               {{ store.effectiveRomaji(idx) || '—' }}
             </td>
-            <td v-if="activeTracks.zh" class="px-3 py-2 text-[var(--fg)]">
+            <td v-if="activeTracks.zh" class="px-2.5 py-1.5 text-[var(--fg)]">
               {{ store.effectiveZh(idx) || '—' }}
             </td>
-            <td v-if="activeTracks.en" class="px-3 py-2 text-[var(--fg-secondary)]">
+            <td v-if="activeTracks.en" class="px-2.5 py-1.5 text-[var(--fg-secondary)]">
               {{ store.effectiveEn(idx) || '—' }}
             </td>
           </tr>
 
           <tr v-if="store.filteredIndices.length === 0">
-            <td colspan="6" class="px-4 py-10 text-center text-[13px] text-[var(--fg-muted)]">
+            <td colspan="6" class="px-4 py-10 text-center text-[length:var(--text-sm)] text-[var(--fg-muted)]">
               没有符合当前筛选条件的歌词行。
             </td>
           </tr>

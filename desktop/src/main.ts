@@ -4,5 +4,14 @@ import App from './App.vue'
 import './styles/main.css'
 
 const app = createApp(App)
-app.use(createPinia())
-app.mount('#app')
+const pinia = createPinia()
+app.use(pinia)
+
+if (import.meta.env.DEV && window.location.search.includes('ui_preview=')) {
+  void import('./dev/uiPreview').then(({ applyUiPreviewFromLocation }) => {
+    applyUiPreviewFromLocation(pinia)
+    app.mount('#app')
+  })
+} else {
+  app.mount('#app')
+}

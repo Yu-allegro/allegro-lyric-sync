@@ -427,14 +427,14 @@ onBeforeUnmount(() => {
       @go-align="store.activeTab = 'align'"
     />
 
-    <main v-else class="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3 overflow-hidden">
+    <main v-else class="flex-1 min-h-0 flex flex-col gap-[var(--gap-panel)] px-[var(--space-4)] py-[var(--space-3-5)] overflow-hidden">
       <div v-if="store.project.outcome?.routing?.cuda_fallback || store.project.outcome?.routing?.cuda_skipped"
-        role="status" class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
+        role="status" class="rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--warning)]">
         显存不足，{{ store.project.outcome.routing.cuda_fallback ? '已改用 CPU 快速对齐，跳过完整校准和音高分析' :
           '保留原时间轴，跳过 ' + formatSkipped(store.project.outcome.routing.cuda_skipped) }}。请重点检查起唱位置。
       </div>
       <div v-if="store.reuseError && store.project.outcome" role="alert"
-        class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
+        class="rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--warning)]">
         {{ store.reuseError }}。当前时间轴已失效，重新打轴前无法导出。
       </div>
       <WaveformTimeline
@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
 
     <!-- 底部状态栏 -->
     <footer
-      class="glass-bar border-t border-[var(--border)] px-4 py-1.5 text-[12px] flex items-center justify-between gap-3 shrink-0"
+      class="glass-bar border-t border-[var(--border)] px-3.5 py-1 text-[length:var(--text-xs)] min-h-[28px] flex items-center justify-between gap-3 shrink-0"
     >
       <span class="inline-flex items-center gap-2 min-w-0">
         <span
@@ -500,7 +500,7 @@ onBeforeUnmount(() => {
       v-if="isDragOver"
       class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50"
     >
-      <div class="glass-capsule rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-white">
+      <div class="glass-capsule rounded-full px-4 py-1.5 text-[length:var(--text-xs)] font-semibold text-white">
         {{
           store.dragHoverTarget
             ? `松开鼠标即可填入「${store.dragHoverTarget === 'media' ? '音视频文件' : TRACK_LABELS_ZH[store.dragHoverTarget]}」`
@@ -517,12 +517,12 @@ onBeforeUnmount(() => {
       aria-labelledby="track-drop-title"
       @close="onTrackDropDialogClose"
     >
-      <div class="p-6 space-y-4">
+      <div class="p-[var(--pad-dialog)] space-y-[var(--space-5)]">
         <div>
-          <h1 id="track-drop-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
+          <h1 id="track-drop-title" class="text-[length:var(--text-lg)] font-bold tracking-[-0.015em] text-[var(--fg)]">
             选择该文本文件的所属轨道
           </h1>
-          <p class="mt-1 text-[13px] text-[var(--fg-secondary)] break-all">
+          <p class="mt-1 text-[length:var(--text-sm)] text-[var(--fg-secondary)] break-all">
             未能从文件名判断「{{ pendingTextQueue[0]?.replace(/\\/g, '/').split('/').pop() }}」属于哪一轨，请选择要填入的目标：
           </p>
         </div>
@@ -531,28 +531,28 @@ onBeforeUnmount(() => {
           <button
             v-if="store.activeTab === 'align' || !store.project"
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio min-h-[var(--control-h-lg)] rounded-[var(--radius-lg)] px-3.5 text-[length:var(--text-sm)] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('ja')"
           >
             日文歌词（主轨道）
           </button>
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio min-h-[var(--control-h-lg)] rounded-[var(--radius-lg)] px-3.5 text-[length:var(--text-sm)] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('romaji')"
           >
             手工罗马音
           </button>
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio min-h-[var(--control-h-lg)] rounded-[var(--radius-lg)] px-3.5 text-[length:var(--text-sm)] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('zh')"
           >
             中文字幕
           </button>
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-2xl px-3.5 py-2.5 text-[13px] font-medium cursor-pointer text-left"
+            class="btn-tactile btn-secondary-studio min-h-[var(--control-h-lg)] rounded-[var(--radius-lg)] px-3.5 text-[length:var(--text-sm)] font-medium cursor-pointer text-left"
             @click="resolveTrackDrop('en')"
           >
             英文字幕
@@ -562,7 +562,7 @@ onBeforeUnmount(() => {
         <div class="flex justify-end pt-1">
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 text-[var(--fg-secondary)] cursor-pointer"
             @click="resolveTrackDrop('skip')"
           >
             取消此次拖入
@@ -585,19 +585,19 @@ onBeforeUnmount(() => {
       aria-labelledby="unsaved-title"
       @close="store.resolveUnsaved('cancel')"
     >
-      <div class="p-6 space-y-4">
+      <div class="p-[var(--pad-dialog)] space-y-[var(--space-5)]">
         <div>
-          <h1 id="unsaved-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
+          <h1 id="unsaved-title" class="text-[length:var(--text-lg)] font-bold tracking-[-0.015em] text-[var(--fg)]">
             当前工程有未保存的修改
           </h1>
-          <p class="mt-1 text-[13px] text-[var(--fg-secondary)]">
+          <p class="mt-1 text-[length:var(--text-sm)] text-[var(--fg-secondary)]">
             {{ store.pendingAction }}前，要保存当前对「{{ store.projectName }}」的时间轴与译文修改吗？
           </p>
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 text-[var(--fg-secondary)] cursor-pointer"
             @click="store.resolveUnsaved('discard')"
           >
             不保存，继续
@@ -605,14 +605,14 @@ onBeforeUnmount(() => {
           <button
             type="button"
             autofocus
-            class="btn-tactile btn-secondary-studio rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 font-medium cursor-pointer"
             @click="store.resolveUnsaved('cancel')"
           >
             取消
           </button>
           <button
             type="button"
-            class="btn-tactile btn-primary-glass rounded-full px-4.5 py-1.5 text-[13px] font-semibold cursor-pointer"
+            class="btn-tactile btn-primary-glass ctrl-md rounded-full px-5 font-semibold cursor-pointer"
             @click="store.resolveUnsaved('save')"
           >
             保存并继续

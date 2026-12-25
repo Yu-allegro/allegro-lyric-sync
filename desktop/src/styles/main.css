@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./tokens.css";
 
 :root {
   --luka: #ffbbcc;
@@ -86,7 +87,7 @@
     background-attachment: fixed;
     color: var(--fg);
     font-family: var(--font-ui);
-    font-size: 13.5px;
+    font-size: var(--text-sm);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -179,7 +180,7 @@
     backdrop-filter: blur(18px) saturate(1.85) brightness(1.03);
     -webkit-backdrop-filter: blur(18px) saturate(1.85) brightness(1.03);
     border: 1px solid rgba(255, 255, 255, 0.68);
-    border-radius: 22px;
+    border-radius: var(--radius-xl);
     box-shadow: var(--inset-specular), var(--shadow-card);
   }
 
@@ -196,7 +197,7 @@
 
   .glass-dock {
     position: relative;
-    border-radius: 20px;
+    border-radius: var(--radius-xl);
     background-color: var(--lg-bar-bg);
     backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
     -webkit-backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
@@ -330,7 +331,40 @@
     background: linear-gradient(180deg, var(--accent-hover) 0%, var(--accent-active) 100%);
   }
 
-  .btn-secondary-studio {
+  .ctrl-md,
+  .ctrl-icon-md,
+  .ctrl-sm,
+  .studio-select-sm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--control-h-sm);
+    font-size: var(--text-xs);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .ctrl-md,
+  .ctrl-icon-md {
+    height: var(--control-h-md);
+    font-size: var(--text-sm);
+  }
+
+  .ctrl-icon-md {
+    width: var(--control-h-md);
+    border-radius: var(--radius-pill);
+  }
+
+  .toolbar-divider {
+    height: 20px;
+    width: 1px;
+    background-color: var(--border);
+    flex-shrink: 0;
+  }
+
+  .btn-secondary-studio,
+  .btn-toggle-studio,
+  .studio-select-sm {
     background-color: var(--lg-btn-bg);
     backdrop-filter: blur(12px) saturate(1.65);
     -webkit-backdrop-filter: blur(12px) saturate(1.65);
@@ -343,7 +377,8 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .btn-secondary-studio:hover:not(:disabled) {
+    .btn-secondary-studio:hover:not(:disabled),
+    .btn-toggle-studio:hover:not(:disabled, [aria-pressed="true"]) {
       background-color: rgba(255, 216, 227, 0.68);
       border-color: rgba(255, 255, 255, 0.94);
       box-shadow:
@@ -351,6 +386,25 @@
         0 0 0 0.5px rgba(191, 63, 107, 0.42),
         0 6px 16px -4px rgba(191, 63, 107, 0.2);
     }
+  }
+
+  .btn-toggle-studio,
+  .studio-select-sm {
+    border-radius: var(--radius-pill);
+    padding-inline: var(--space-3);
+    cursor: pointer;
+  }
+
+  .btn-toggle-studio[aria-pressed="true"] {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-active);
+    font-weight: 600;
+  }
+
+  .studio-select-sm {
+    border-color: var(--border);
+    font-variant-numeric: tabular-nums;
   }
 
   .studio-input {
@@ -452,7 +506,7 @@ dialog.app-dialog {
   margin: auto;
   padding: 0;
   border: 1.5px solid rgba(255, 255, 255, 0.85);
-  border-radius: 28px;
+  border-radius: var(--radius-dialog);
   background-color: var(--lg-dialog-bg);
   background-image: linear-gradient(135deg, #ffffffb3, transparent 36%, #ffe6ef33);
   backdrop-filter: url(#lg-refract-dialog) blur(10px) saturate(1.85) brightness(1.04);
@@ -571,21 +625,22 @@ dialog.app-dialog[open]::backdrop {
 }
 
 .preview-control {
-  background: #fff;
-  border: 1px solid #efd6e1;
-  border-radius: 999px;
-  padding: 5px 10px;
-  color: #70465a;
-  font-size: 12px;
+  min-height: var(--control-h-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-3-5);
+  color: var(--fg-secondary);
+  font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
 }
 
 .preview-control:hover,
 .preview-control[aria-pressed="true"] {
-  color: #923053;
-  background: #ffe2ec;
-  border-color: #e490ad;
+  color: var(--accent-active);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 body.perf-mode *,
@@ -596,6 +651,7 @@ body.perf-mode dialog::backdrop {
   -webkit-backdrop-filter: none !important;
 }
 
-body.perf-mode :is(.studio-card, dialog, .lg-well) {
+body.perf-mode :is(.studio-card, .glass-dock, .glass-bar, dialog, .lg-well) {
+  border-color: var(--border);
   background-color: #fffafb;
 }

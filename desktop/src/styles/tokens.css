@@ -1,0 +1,39 @@
+:root {
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-2-5: 6px;
+  --space-3: 8px;
+  --space-3-5: 10px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+
+  --gap-inline: var(--space-2-5);
+  --gap-cluster: var(--space-3);
+  --gap-toolbar: var(--space-4);
+  --gap-panel: var(--space-3-5);
+  --pad-card: 20px;
+  --pad-card-dense: var(--space-4);
+  --pad-dialog: var(--space-6);
+
+  --control-h-sm: 28px;
+  --control-h-md: 32px;
+  --control-h-lg: 38px;
+
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-dialog: 24px;
+  --radius-pill: 9999px;
+}

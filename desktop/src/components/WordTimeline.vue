@@ -102,28 +102,30 @@ const vocals = computed(() => peaks(store.waveform?.vocals))
   <section class="words" aria-label="逐字校轴">
     <template v-if="current">
       <div class="tools">
-        <button :disabled="!slot" aria-label="上一个字词" @click="choose(slot - 1)"><ChevronLeft /></button>
+        <button class="btn-tactile btn-secondary-studio ctrl-sm" :disabled="!slot" aria-label="上一个字词" @click="choose(slot - 1)"><ChevronLeft /></button>
         <strong>{{ slot + 1 }}/{{ ids.length }}　{{ label(index) }}</strong>
-        <button :disabled="slot + 1 >= ids.length" aria-label="下一个字词" @click="choose(slot + 1)"><ChevronRight /></button>
-        <button :disabled="!store.audioSrc" @click="store.playActiveLine(current)"><Play /> 听选字</button>
-        <span v-for="side in edges" :key="side" class="flex items-center gap-1">
+        <button class="btn-tactile btn-secondary-studio ctrl-sm" :disabled="slot + 1 >= ids.length" aria-label="下一个字词" @click="choose(slot + 1)"><ChevronRight /></button>
+        <button class="btn-tactile btn-secondary-studio ctrl-sm" :disabled="!store.audioSrc" @click="store.playActiveLine(current)"><Play /> 听选字</button>
+        <span v-for="side in edges" :key="side" class="lg-well nudge">
           {{ side === 'start' ? '起' : '止' }} {{ current[side].toFixed(3) }} s
-          <button :aria-label="side === 'start' ? '起点提前 10 毫秒' : '终点提前 10 毫秒'" @click="nudge(side,-10)">−10</button>
-          <button :aria-label="side === 'start' ? '起点推后 10 毫秒' : '终点推后 10 毫秒'" @click="nudge(side,10)">+10</button>
+          <button class="btn-tactile btn-secondary-studio ctrl-sm" :aria-label="side === 'start' ? '起点提前 10 毫秒' : '终点提前 10 毫秒'" @click="nudge(side,-10)">−10</button>
+          <button class="btn-tactile btn-secondary-studio ctrl-sm" :aria-label="side === 'start' ? '起点推后 10 毫秒' : '终点推后 10 毫秒'" @click="nudge(side,10)">+10</button>
         </span>
       </div>
-      <div ref="rail" class="rail">
-        <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
-          <path v-if="props.waveMode !== 'vocals'" :d="mix" stroke="#eaa2b8" />
-          <path v-if="props.waveMode !== 'mix'" :d="vocals" stroke="#369b9a" />
-        </svg>
-        <div class="selection" :style="{ left: percent(current.start), right: 'calc(100% - ' + percent(current.end) + ')' }" />
-        <button v-for="(id, pos) in ids" :key="id" class="token" :aria-pressed="slot === pos"
-          :title="label(id)" :aria-label="(pos+1) + ' ' + label(id)"
-          :style="{ left: percent(display.words![id].start), width: percent(line.start + display.words![id].end - display.words![id].start) }"
-          @click="choose(pos)">{{ label(id) }}</button>
-        <div v-if="store.isPlaying && store.playhead >= line.start && store.playhead <= line.end"
-          class="needle" :style="{ left: percent(store.playhead) }" />
+      <div class="rail-frame">
+        <div ref="rail" class="rail">
+          <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
+            <path v-if="props.waveMode !== 'vocals'" :d="mix" stroke="#eaa2b8" />
+            <path v-if="props.waveMode !== 'mix'" :d="vocals" stroke="#369b9a" />
+          </svg>
+          <div class="selection" :style="{ left: percent(current.start), right: 'calc(100% - ' + percent(current.end) + ')' }" />
+          <button v-for="(id, pos) in ids" :key="id" class="token" :aria-pressed="slot === pos"
+            :title="label(id)" :aria-label="(pos+1) + ' ' + label(id)"
+            :style="{ left: percent(display.words![id].start), width: percent(line.start + display.words![id].end - display.words![id].start) }"
+            @click="choose(pos)">{{ label(id) }}</button>
+          <div v-if="store.isPlaying && store.playhead >= line.start && store.playhead <= line.end"
+            class="needle" :style="{ left: percent(store.playhead) }" />
+        </div>
         <button v-for="side in edges" :key="side" class="handle" :class="side"
           :style="{ left: percent(current[side]) }" :aria-label="side === 'start' ? '拖动起点' : '拖动终点'"
           @pointerdown="begin($event,side)" @pointermove="move" @pointerup="finish"
@@ -136,13 +138,61 @@ const vocals = computed(() => peaks(store.waveform?.vocals))
 </template>
 
 <style scoped>
-.words { background: white; border-radius: 16px; padding: 6px 14px 8px; font-size: 12px; }
-.tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
-.tools button { display:inline-flex; align-items:center; gap:4px; padding:4px 7px; border-radius:8px; background:var(--accent-soft); color:var(--accent-active); }
+.words {
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--pad-card-dense);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.88);
+  font-size: var(--text-xs);
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+.tools strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tools button {
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--accent-active);
+}
+.tools > button[aria-label] {
+  min-width: var(--control-h-sm);
+  padding: 0;
+}
+.nudge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3) var(--space-1);
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
 .tools svg { width:14px; height:14px; }
 button { cursor:pointer; }
 button:disabled { opacity:.45; cursor:default; }
-.rail { position:relative; height:98px; margin:7px 4px 0; background:#fff7fa; user-select:none; }
+/* Keep boundary handles outside the clipped waveform. */
+.rail-frame {
+  position: relative;
+  margin-inline: var(--space-2);
+}
+.rail {
+  position: relative;
+  height: 98px;
+  margin-top: var(--space-3);
+  margin-inline: -1px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  background: #fff7fa;
+  user-select: none;
+}
 .rail svg { width:100%; height:64px; stroke-width:1.2; }
 .token { position:absolute; top:64px; height:32px; border-inline:1px solid white; background:#fae5ed; white-space:nowrap; overflow:hidden; }
 .token[aria-pressed=true] { background:var(--accent-active); color:white; font-weight:700; }

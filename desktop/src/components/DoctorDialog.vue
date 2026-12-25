@@ -137,20 +137,20 @@ async function runFullDoctor() {
     aria-labelledby="doctor-title"
     @close="onDialogClose"
   >
-    <div class="p-6 flex flex-col gap-4">
+    <div class="p-[var(--pad-dialog)] flex flex-col gap-[var(--space-5)]">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="doctor-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
+          <h1 id="doctor-title" class="text-[length:var(--text-lg)] font-bold tracking-[-0.015em] text-[var(--fg)]">
             推理环境体检与 Python 设置
           </h1>
-          <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
+          <p class="mt-[var(--space-1)] text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
             检查本地 Python 虚拟环境、ffmpeg 与模型权重目录是否完备。
           </p>
         </div>
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-icon-md text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -158,7 +158,7 @@ async function runFullDoctor() {
       </div>
 
       <!-- 快速状态概览 -->
-      <div class="lg-well rounded-2xl p-3.5 space-y-1.5 text-[12.5px]">
+      <div class="lg-well rounded-[var(--radius-lg)] p-[var(--pad-card-dense)] space-y-1.5 text-[length:var(--text-xs)]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[var(--fg-secondary)]">对齐源码位置</span>
           <span class="font-medium text-[var(--fg)] truncate max-w-[440px]">
@@ -194,7 +194,7 @@ async function runFullDoctor() {
 
       <!-- 自定义 Python 路径 -->
       <div class="space-y-1.5">
-        <div class="text-[12.5px] font-semibold text-[var(--fg)]">
+        <div class="text-[length:var(--text-sm)] font-semibold text-[var(--fg)]">
           自定义 Python 解释器路径（留空则自动探测）
         </div>
         <div class="flex items-center gap-2">
@@ -203,11 +203,11 @@ async function runFullDoctor() {
             type="text"
             placeholder="例如：C:\...\python.exe（留空将自动查找）"
             aria-label="自定义 Python 解释器路径"
-            class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 min-w-0 h-[var(--control-h-md)] rounded-[var(--radius-md)] px-3 text-[length:var(--text-sm)]"
           />
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio ctrl-md gap-1 rounded-full px-3.5 font-medium cursor-pointer shrink-0"
             @click="browsePython"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -216,7 +216,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="savingPath"
-            class="btn-tactile btn-primary-glass rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer shrink-0"
+            class="btn-tactile btn-primary-glass ctrl-md rounded-full px-4 font-semibold disabled:opacity-45 cursor-pointer shrink-0"
             @click="applyRuntimeOverrides(pythonDraft, envDraft)"
           >
             保存
@@ -225,14 +225,14 @@ async function runFullDoctor() {
             v-if="pythonDraft"
             type="button"
             title="恢复自动探测"
-            class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-secondary)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-icon-md text-[var(--fg-secondary)] cursor-pointer shrink-0"
             @click="resetPythonAuto"
           >
             <RotateCcw class="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div class="pt-1 text-[12.5px] font-semibold text-[var(--fg)]">
+        <div class="pt-1 text-[length:var(--text-sm)] font-semibold text-[var(--fg)]">
           自定义模型配置文件（.env，留空则自动查找）
         </div>
         <div class="flex items-center gap-2">
@@ -241,11 +241,11 @@ async function runFullDoctor() {
             type="text"
             placeholder="例如：选择本地 .env 配置文件（留空将自动查找）"
             aria-label="自定义 .env 配置文件路径"
-            class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
+            class="studio-input flex-1 min-w-0 h-[var(--control-h-md)] rounded-[var(--radius-md)] px-3 text-[length:var(--text-sm)]"
           />
           <button
             type="button"
-            class="btn-tactile btn-secondary-studio inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer shrink-0"
+            class="btn-tactile btn-secondary-studio ctrl-md gap-1 rounded-full px-3.5 font-medium cursor-pointer shrink-0"
             @click="browseEnvFile"
           >
             <FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -254,7 +254,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="savingPath"
-            class="btn-tactile btn-primary-glass rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-45 cursor-pointer shrink-0"
+            class="btn-tactile btn-primary-glass ctrl-md rounded-full px-4 font-semibold disabled:opacity-45 cursor-pointer shrink-0"
             @click="applyRuntimeOverrides(pythonDraft, envDraft)"
           >
             保存
@@ -263,13 +263,13 @@ async function runFullDoctor() {
             v-if="envDraft"
             type="button"
             title="恢复自动查找"
-            class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-secondary)] cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-icon-md text-[var(--fg-secondary)] cursor-pointer shrink-0"
             @click="resetEnvAuto"
           >
             <RotateCcw class="h-3.5 w-3.5" />
           </button>
         </div>
-        <p v-if="pathError" class="text-[12px] text-[var(--danger)] font-medium">
+        <p v-if="pathError" class="text-[length:var(--text-xs)] text-[var(--danger)] font-medium">
           {{ pathError }}
         </p>
       </div>
@@ -280,7 +280,7 @@ async function runFullDoctor() {
           <button
             type="button"
             :disabled="runningDoctor || !store.runtime?.pythonPath"
-            class="btn-tactile inline-flex items-center gap-1.5 rounded-full border border-white/85 bg-[var(--accent-soft)] backdrop-blur-sm px-4 py-1.5 text-[13px] font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+            class="btn-tactile ctrl-md gap-1.5 rounded-full border border-white/85 bg-[var(--accent-soft)] backdrop-blur-sm px-4 font-semibold text-[var(--accent-active)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-45 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
             @click="runFullDoctor"
           >
             <Stethoscope class="h-4 w-4" />
@@ -289,7 +289,7 @@ async function runFullDoctor() {
 
           <span
             v-if="doctorExitCode !== null"
-            class="inline-flex items-center gap-1 text-[12.5px] font-semibold"
+            class="inline-flex items-center gap-1 text-[length:var(--text-sm)] font-semibold"
             :class="doctorExitCode === 0 ? 'text-[var(--success)]' : 'text-[var(--warning)]'"
           >
             <CheckCircle2 v-if="doctorExitCode === 0" class="h-4 w-4" />
@@ -298,20 +298,20 @@ async function runFullDoctor() {
           </span>
         </div>
 
-        <p v-if="doctorError" class="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-[12.5px] text-[var(--danger)]">
+        <p v-if="doctorError" class="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-sm)] text-[var(--danger)]">
           {{ doctorError }}
         </p>
 
         <pre
           v-if="doctorOutput"
-          class="max-h-60 overflow-auto rounded-2xl border border-white/15 bg-[#2a1922]/88 backdrop-blur-xl p-3.5 text-[12px] leading-relaxed text-[#fbf0f4] tabular-nums whitespace-pre-wrap"
+          class="max-h-60 overflow-auto rounded-[var(--radius-lg)] border border-white/15 bg-[#2a1922]/88 backdrop-blur-xl p-[var(--pad-card-dense)] text-[length:var(--text-xs)] leading-relaxed text-[#fbf0f4] tabular-nums whitespace-pre-wrap"
         >{{ doctorOutput }}</pre>
       </div>
 
       <div class="flex items-center justify-between gap-2 pt-1">
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-md gap-1.5 rounded-full px-4 font-medium cursor-pointer"
           @click="openUpdateFromDoctor"
         >
           <DownloadCloud class="h-4 w-4 text-[var(--accent)]" />
@@ -320,7 +320,7 @@ async function runFullDoctor() {
 
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 font-medium cursor-pointer"
           @click="closeDialog"
         >
           关闭

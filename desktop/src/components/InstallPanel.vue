@@ -79,9 +79,9 @@ async function stop() {
 </script>
 
 <template>
-  <fieldset :disabled="store.installing" class="setup overflow-y-auto px-6 text-[13px]">
+  <fieldset :disabled="store.installing" class="setup overflow-y-auto px-[var(--pad-dialog)] text-[length:var(--text-sm)]">
     <legend class="font-bold pt-3">01　选择环境</legend>
-    <div class="grid grid-cols-3 gap-2 mt-2">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-[var(--space-3)] mt-[var(--space-3)]">
       <label v-for="[id, name, detail] in profiles" :key="id" class="choice">
         <input v-model="profile" type="radio" :value="id" name="profile" />
         <strong>{{ name }}</strong><small>{{ detail }}</small>
@@ -90,28 +90,28 @@ async function stop() {
     <p v-if="profile === 'models' && !store.runtime?.pythonPath">未找到 Python，请选择 CPU 或 NVIDIA 环境。</p>
     <p v-else-if="profile === 'cuda'">需要兼容 CUDA 12.8 的 NVIDIA 驱动。安装器不会更改显卡驱动。</p>
     <h2>02　按需下载</h2>
-    <div class="grid grid-cols-2 gap-2">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-[var(--space-3)]">
       <label v-for="{ id, name, detail, license } in downloadableModels" :key="id" class="choice">
         <input v-model="keys" type="checkbox" :value="id" />
         <strong>{{ name }}</strong>
-        <span class="float-right text-xs">{{ Math.ceil(size(id) / 2 ** 20) }} MiB</span>
+        <span class="float-right text-[length:var(--text-xs)]">{{ Math.ceil(size(id) / 2 ** 20) }} MiB</span>
         <small>{{ license }} · {{ detail }}</small>
       </label>
     </div>
-    <label v-if="keys.includes('mms')" class="block mt-2 text-amber-900">
+    <label v-if="keys.includes('mms')" class="block mt-2 text-[var(--warning)]">
       <input v-model="consent" type="checkbox" />
       我已了解 MMS Karaoke 采用 CC BY-NC-SA 4.0，仅限非商业使用。
     </label>
     <h2>03　选择位置</h2>
     <div class="flex items-center gap-3">
-      <button class="preview-control shrink-0" @click="browse"><FolderOpen class="inline size-4" /> 选择目录</button>
+      <button class="btn-tactile btn-secondary-studio ctrl-sm gap-1.5 rounded-full px-3 font-medium cursor-pointer shrink-0" @click="browse"><FolderOpen class="h-3.5 w-3.5 text-[var(--accent)]" /> 选择目录</button>
       <span class="break-all">{{ directory ? directory + '\\Allegro-Managed-v1' : '请选择可信、可写的本地目录' }}</span>
     </div>
     <p>模型从官方源下载并自动校验完整性，中断后选同一目录可续传；运行环境将从官方源独立安装，不影响系统已有环境。</p>
     <p>成功后切换到所选资源，原环境与 .env 保留。只更新所选模型的路径，可在本地检测页恢复默认。</p>
   </fieldset>
-  <footer class="px-6 py-4 border-t border-black/5 bg-white/60 text-[13px]">
-    <p v-if="error" class="break-all max-h-20 overflow-auto text-rose-800" role="alert">{{ error }}</p>
+  <footer class="px-[var(--pad-dialog)] py-[var(--space-4)] border-t border-[var(--border-subtle)] bg-white/60 text-[length:var(--text-sm)]">
+    <p v-if="error" class="break-all max-h-20 overflow-auto text-[var(--danger)]" role="alert">{{ error }}</p>
     <div class="flex items-center gap-3">
       <div class="grow" aria-live="polite">
         <template v-if="store.installing">
@@ -124,9 +124,9 @@ async function stop() {
           <small>含环境预留，建议至少 {{ (Number(gib(total)) + reservation + 0.25).toFixed(2) }} GiB 可用空间</small>
         </template>
       </div>
-      <button v-if="store.installing" class="preview-control" :disabled="stopping" @click="stop">停止</button>
-      <button v-else class="preview-control primary" :disabled="!valid" @click="start">
-        <Download class="inline size-4" /> {{ profile === 'models' ? '下载并启用' : '安装并启用' }}
+      <button v-if="store.installing" class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] hover:border-[var(--danger-border)] disabled:opacity-45 cursor-pointer shrink-0" :disabled="stopping" @click="stop">停止</button>
+      <button v-else class="btn-tactile btn-primary-glass ctrl-md gap-1.5 rounded-full px-5 font-semibold disabled:opacity-45 cursor-pointer shrink-0" :disabled="!valid" @click="start">
+        <Download class="h-3.5 w-3.5" /> {{ profile === 'models' ? '下载并启用' : '安装并启用' }}
       </button>
     </div>
   </footer>
@@ -134,12 +134,12 @@ async function stop() {
 
 <style scoped>
 .setup { max-height: 56vh; min-width: 0; }
-.choice { background: #ffffffa8; border: 1px solid var(--border); border-radius: 14px; padding: 10px; cursor: pointer; }
-.choice:has(input:checked) { background: var(--accent-soft); border-color: var(--accent); }
-small, p { display: block; font-size: 12px; color: var(--fg-secondary); margin: 5px 0; }
+.choice { background: #ffffffa8; border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3-5); cursor: pointer; }
+.choice:has(input:checked) { background: var(--accent-soft); border-color: var(--accent-border); }
+small, p { display: block; font-size: var(--text-xs); margin: var(--space-2) 0; }
+small, .setup p { color: var(--fg-secondary); }
 input, progress { accent-color: var(--accent); }
-input { margin-right: 6px; vertical-align: middle; }
-h2 { margin: 15px 0 8px; font-weight: 700; }
-.primary:enabled { background: var(--accent); color: white; }
-button:disabled { opacity: .5; }
+input { margin-right: var(--space-2-5); vertical-align: middle; }
+h2 { font-size: var(--text-md); margin: var(--space-5) 0 var(--space-3); font-weight: 700; }
+.setup button:disabled { opacity: .5; }
 </style>

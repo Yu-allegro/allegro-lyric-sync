@@ -99,20 +99,20 @@ function confirmApply() {
     aria-labelledby="shift-title"
     @close="onDialogClose"
   >
-    <div class="p-6 flex flex-col gap-4">
+    <div class="p-[var(--pad-dialog)] flex flex-col gap-[var(--space-5)]">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h1 id="shift-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
+          <h1 id="shift-title" class="text-[length:var(--text-lg)] font-bold tracking-[-0.015em] text-[var(--fg)]">
             整体时间偏移
           </h1>
-          <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
+          <p class="mt-0.5 text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
             负数表示提前出现，正数表示延后出现；不会早于 00:00.000。
           </p>
         </div>
         <button
           type="button"
           aria-label="关闭弹窗"
-          class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-icon-md text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >
           <X class="h-4 w-4" />
@@ -120,14 +120,14 @@ function confirmApply() {
       </div>
 
       <fieldset class="space-y-1.5">
-        <legend class="text-[12.5px] font-semibold text-[var(--fg)]">作用范围</legend>
-        <div class="grid grid-cols-3 gap-2 text-[12.5px]">
-          <label class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]">
+        <legend class="text-[length:var(--text-xs)] font-semibold text-[var(--fg)]">作用范围</legend>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-[var(--space-3)] text-[length:var(--text-xs)]">
+          <label class="btn-tactile flex items-center gap-1.5 rounded-[var(--radius-lg)] border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]">
             <input v-model="scope" type="radio" value="all" class="accent-[var(--accent)]" />
             <span>全部行</span>
           </label>
           <label
-            class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
+            class="btn-tactile flex items-center gap-1.5 rounded-[var(--radius-lg)] border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
             :class="{ 'opacity-45 pointer-events-none': store.activeIndex === null }"
           >
             <input
@@ -140,7 +140,7 @@ function confirmApply() {
             <span>当前行起</span>
           </label>
           <label
-            class="btn-tactile flex items-center gap-1.5 rounded-2xl border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
+            class="btn-tactile flex items-center gap-1.5 rounded-[var(--radius-lg)] border border-white/75 bg-white/52 backdrop-blur-sm px-3 py-2 cursor-pointer hover:bg-white/75 has-[:checked]:border-[var(--accent-border)] has-[:checked]:bg-[var(--accent-soft)]"
             :class="{ 'opacity-45 pointer-events-none': store.selectedIndices.length === 0 }"
           >
             <input
@@ -156,7 +156,7 @@ function confirmApply() {
       </fieldset>
 
       <div class="space-y-2">
-        <label class="flex items-center justify-between gap-3 text-[13px]">
+        <label class="flex items-center justify-between gap-3 text-[length:var(--text-sm)]">
           <span class="font-medium text-[var(--fg)]">偏移毫秒数</span>
           <span class="inline-flex items-center gap-1.5">
             <input
@@ -164,7 +164,7 @@ function confirmApply() {
               type="number"
               step="50"
               autofocus
-              class="studio-input w-28 rounded-xl px-2.5 py-1 text-right tabular-nums"
+              class="studio-input h-[var(--control-h-md)] w-28 rounded-[var(--radius-md)] px-2.5 text-right text-[length:var(--text-sm)] tabular-nums"
             />
             毫秒
           </span>
@@ -175,7 +175,7 @@ function confirmApply() {
             v-for="preset in [-500, -200, -100, -50, 50, 100, 200, 500]"
             :key="preset"
             type="button"
-            class="btn-tactile btn-secondary-studio rounded-full px-3 py-0.5 text-[12px] tabular-nums cursor-pointer"
+            class="btn-tactile btn-secondary-studio ctrl-sm rounded-full px-3 tabular-nums cursor-pointer"
             @click="adjustDelta(preset)"
           >
             {{ preset > 0 ? `+${preset}` : preset }}ms
@@ -185,7 +185,7 @@ function confirmApply() {
 
       <div
         v-if="targetRangeSummary"
-        class="lg-well rounded-2xl px-3.5 py-2.5 text-[12px] text-[var(--fg-secondary)] tabular-nums"
+        class="lg-well rounded-[var(--radius-lg)] px-[var(--pad-card-dense)] py-[var(--space-3-5)] text-[length:var(--text-xs)] text-[var(--fg-secondary)] tabular-nums"
       >
         {{ targetRangeSummary }}
       </div>
@@ -193,7 +193,7 @@ function confirmApply() {
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
-          class="btn-tactile btn-secondary-studio rounded-full px-4.5 py-1.5 text-[13px] font-medium cursor-pointer"
+          class="btn-tactile btn-secondary-studio ctrl-md rounded-full px-4 font-medium cursor-pointer"
           @click="closeDialog"
         >
           取消
@@ -201,7 +201,7 @@ function confirmApply() {
         <button
           type="button"
           :disabled="!Number(deltaMs)"
-          class="btn-tactile btn-primary-glass rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
+          class="btn-tactile btn-primary-glass ctrl-md rounded-full px-5 font-semibold disabled:opacity-45 cursor-pointer"
           @click="confirmApply"
         >
           应用偏移

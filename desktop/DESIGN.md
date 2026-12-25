@@ -42,3 +42,61 @@
 - **Sliding Glass Lens**: Animates purely via GPU `transform: translateX(...) scaleX(...)` (zero layout thrash).
 - **Reduced Motion**: `@media (prefers-reduced-motion: reduce)` disables hover swell, press scale, pointer glare, and progress shimmer, shortening dialog fades to `100ms`.
 - **Operate-Mode Discipline**: Dense table rows (`SubtitleTable`) and waveform canvas drags remain instant and distortion-free (`studio-card-dense` keeps interior contrast high).
+
+## 4. Quantitative Layout & Density System (Microsoft Fluent 2 + IBM Carbon)
+
+### 4px base grid and IBM Carbon spacing scale
+
+Use the Fluent 2 **4px** unit for layout. Reserve optical exceptions of 2px, 6px and 10px for hairlines, icon-label spacing and dense chips. Use the named Operate panel gap to keep the editor compact.
+
+| Token | Value | Component spacing | Layout spacing in Operate mode |
+| --- | ---: | --- | --- |
+| `--space-1` | 2px | Optical inset | |
+| `--space-2` | 4px | Label gap | |
+| `--space-2-5` | 6px | Icon to label | |
+| `--space-3` | 8px | Control cluster | |
+| `--space-3-5` | 10px | Dense chip inset | |
+| `--space-4` | 12px | Toolbar groups | Dense card padding |
+| `--space-5` | 16px | Component inset | Section spacing |
+| `--space-6` | 24px | | Dialog padding |
+| `--space-7` | 32px | | Outside Operate mode |
+| `--space-8` | 40px | | Outside Operate mode |
+
+Component spacing spans **2–16px**. Layout spacing spans **12–24px** in Operate mode. Use `--gap-panel` (10px) between the stacked editor panels and `--pad-card` (20px) on standard cards.
+
+### Control height and toolbar alignment
+
+| Token | Height | Use |
+| --- | ---: | --- |
+| `--control-h-sm` | 28px | WaveformTimeline, SubtitleTable toolbar and LineInspector header |
+| `--control-h-md` | 32px | TopToolbar buttons, mode capsule and LineInspector text inputs |
+| `--control-h-lg` | 38px | Hero and primary workflow calls to action |
+
+Every button, select and input on a toolbar row must use the same height token and center alignment. Measure composite controls at the outer edge. The 32px mode capsule contains 28px tabs and the 28px nudge wells contain 22px buttons. Never mix raw `.preview-control` with `.btn-secondary-studio` on a bar. Use `.btn-toggle-studio` for pressed states.
+
+### Typography and radius
+
+| Type token | Size | Radius token | Radius |
+| --- | ---: | --- | ---: |
+| `--text-2xs` | 11px | `--radius-xs` | 6px |
+| `--text-xs` | 12px | `--radius-sm` | 8px |
+| `--text-sm` | 13px | `--radius-md` | 12px |
+| `--text-md` | 14px | `--radius-lg` | 16px |
+| `--text-lg` | 16px | `--radius-xl` | 20px |
+| `--text-xl` | 20px | `--radius-dialog` | 24px |
+| | | `--radius-pill` | 9999px |
+
+Use the type scale in new and refactored components. Ad hoc fractional sizes such as 11.5px, 12.5px, 13.5px and 14.5px are prohibited.
+
+### Timeline vertical space budget in Operate mode
+
+| Viewport | TopToolbar | WaveformTimeline | SubtitleTable | LineInspector | Footer |
+| --- | --- | --- | --- | --- | --- |
+| 1280×800 | One row, ≤54px | ≤252px | ≥280px and ≥6 full rows | ≤116px | ≤30px |
+| 1024×700 | ≤2 rows | ≤2 toolbar rows, ≤256px | ≥165px and ≥2 wrapped (≥3 single-line) full rows | | |
+
+Keep horizontal overflow at zero (`overflowX = 0`) with all four tracks visible.
+
+### UI review gate
+
+Follow [desktop UI review](../.agents/skills/desktop-ui-review/SKILL.md) and run `node desktop/scripts/ui-review-capture.mjs --view edit` from the repository root. Inspect Standard Liquid Glass and 轻量渲染 (`body.perf-mode`) at 1024×700, 1280×800 and 1440×900. Check control heights, wrapping, full visible rows, horizontal overflow and solid bar backgrounds in lightweight mode.

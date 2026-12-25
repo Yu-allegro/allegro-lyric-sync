@@ -1,47 +1,45 @@
-# AGENTS.md — Allegro Lyric Sync (`allegro-lyric-sync`)
+# AGENTS.md — Allegro Lyric Sync
 
-## Project Overview
+## Goal
 
-Local Windows desktop workbench (`tkinter`) and CLI (`doctor` / `run` / `inspect`) for Japanese lyric forced alignment.
-Core pipeline: vocal separation (`bs-polarformer-fp16`) → OWSM CTC v4 1B anchor alignment → omniASR-CTC-300M 2-pass refinement → 4-track `SRT`/`ASS`/`LRC`/`JSON` export and `.lyric.json` project workflow.
+Align Japanese lyrics locally on Windows. Preserve four-track SRT/ASS/LRC/JSON export and editable `.lyric.json` projects.
 
-Read before non-trivial changes:
-- `README.md` — CLI/GUI entry points, environment variables, model assets, and known boundaries.
-- `docs/project-workflow.md` — `.lyric.json` schema, atomic save/export, and no-inference re-export behavior.
-- `docs/memory-optimization.md` — one-shot subprocess isolation, stage-wise cleanup, and memory benchmarks.
+## Layout and commands
 
-## Pre-Approved Commands
+Consult the relevant guide for each task. Python paths below are relative to `allegro_lyric_sync/`.
 
-Run in the repo root (`d:\视频\pjsk-lyric-sync`) using the project's Python environment (on this machine: `D:\Everyric2-master\.venv\Scripts\python.exe`):
-- Fast unit & contract tests: `D:\Everyric2-master\.venv\Scripts\python.exe -m pytest -m "not slow"`
-- Lint (changed Python files only; repo-wide `ruff check .` has 64 pre-existing findings in `_vendor/`, `alignment/`, and `tools/`): `D:\Everyric2-master\.venv\Scripts\python.exe -m ruff check <changed-python-files>`
-- Environment & model self-check: `D:\Everyric2-master\.venv\Scripts\python.exe -m allegro_lyric_sync.cli doctor`
-- Memory profiling (when touching memory or subprocess lifecycle): `D:\Everyric2-master\.venv\Scripts\python.exe tools/profile_memory.py`
+- [README](README.md) covers setup, models, CLI (`doctor`, `run`, `inspect`), Tkinter (`gui.py`, `ui_theme.py`, `ui_widgets.py`, `dragdrop.py`) and Tauri (repo `desktop/`).
+- `audio/` handles separation (bs-polarformer-fp16), VAD and chunking. `melody/` extracts RMVPE/FCPE pitch. `text/` handles Japanese, English and Chinese readings and G2P, including BSD CMU data.
+- `alignment/` uses OWSM CTC v4 1B anchors and two-pass omniASR-CTC-300M refinement.
+- [Project workflow](docs/project-workflow.md) covers schema, atomic saves and re-export in `project.py`, `project_actions.py`, `project_view.py`, `caption_out.py`, `lyric_tracks.py` and `text_io.py`.
+- [Memory](docs/memory-optimization.md) covers one-shot workers, two-stage stop and CUDA/RAM cleanup in `pipeline.py`, `job_process.py` and `memory.py`.
+- [Desktop design](desktop/DESIGN.md) covers the Allegro Studio Glass visual rules, Fluent 2 + IBM Carbon spacing/density tokens (`desktop/src/styles/tokens.css`), and timeline vertical space budgets.
 
-## Ownership & Protected Paths
+Pre-approved PowerShell commands from the repo root on this machine. Replace the lint placeholder with changed Python paths only.
 
-| Path | Scope / Rules |
-|---|---|
-| `allegro_lyric_sync/alignment/` | **Protected core**: forced alignment & refinement algorithms. Preserve parity with Everyric2; do not make casual edits without regression checks. |
-| `allegro_lyric_sync/_vendor/` | **Read-only**: vendored `tkinterdnd2` binaries/wrappers. Never edit. |
-| `allegro_lyric_sync/audio/`, `allegro_lyric_sync/melody/` | Audio loading, vocal separation (`bs-polarformer-fp16`), VAD, chunking, RMVPE/FCPE pitch extraction. |
-| `allegro_lyric_sync/text/` | Japanese/English/Chinese reading & G2P (includes BSD CMU dictionary under `text/data/cmudict/`). |
-| `allegro_lyric_sync/pipeline.py`, `allegro_lyric_sync/job_process.py`, `allegro_lyric_sync/memory.py` | Pipeline orchestration, one-shot subprocess isolation, CUDA/RAM cleanup, and two-stage stop. |
-| `allegro_lyric_sync/project.py`, `allegro_lyric_sync/project_actions.py`, `allegro_lyric_sync/project_view.py`, `allegro_lyric_sync/caption_out.py`, `allegro_lyric_sync/lyric_tracks.py`, `allegro_lyric_sync/text_io.py` | `.lyric.json` project model, atomic export, 4-track subtitle formatting. **Invariant**: `project.py` and the no-inference re-export path must NOT import `torch` or GUI modules. |
-| `allegro_lyric_sync/gui.py`, `allegro_lyric_sync/ui_theme.py`, `allegro_lyric_sync/ui_widgets.py`, `allegro_lyric_sync/dragdrop.py` | Standard-library `tkinter` desktop UI. |
-| `tests/` | `pytest` test suite (`slow` marker reserved for real-model/long regression tests). |
+```powershell
+$py = 'D:\Everyric2-master\.venv\Scripts\python.exe'
+& $py -m pytest -m "not slow"
+& $py -m ruff check <changed-python-files>
+& $py -m allegro_lyric_sync.cli doctor
+& $py tools/profile_memory.py
+```
 
-## Done Means
+For Tauri, run `pnpm test`, `pnpm tauri dev` or `pnpm tauri build --bundles nsis` from `desktop/`. For desktop UI edits, follow `.agents/skills/desktop-ui-review/SKILL.md` and run `node desktop/scripts/ui-review-capture.mjs --view edit` from the repo root.
 
-1. `pytest -m "not slow"` passes and `ruff check <changed-python-files>` reports 0 errors on all modified Python files.
-2. Every changed file and symbol is cited with repo-relative paths and 1-based line numbers.
-3. In `/swarm` hand-offs, send `@verifier [done]` in at most 15 lines covering changed paths, verification commands run, and observed pass counts.
+## Constraints
 
-## Never
+- Preserve Everyric2 parity in `alignment/`. Regression-check changes there.
+- Keep `project.py` and inference-free re-export free of both `torch` and GUI imports.
+- Never edit `_vendor/`, `.env`, external model directories or `.venv-owsm`.
+- Keep `torchaudio<2.9` in `pyproject.toml` for `torchaudio.functional.forced_align`.
+- Never invent accuracy, timing or memory measurements. No pushes or destructive Git commands without an explicit user request.
+- If blocked, change approach within scope and sandbox permissions. Finish independent work, report remaining blockers and ask before changing the deliverable.
 
-- Never edit `.env` or modify external 17 GB model directories / `.venv-owsm`.
-- Never bump `torchaudio` to `>=2.9` in `pyproject.toml` (2.9 removes `torchaudio.functional.forced_align`).
-- Never modify `allegro_lyric_sync/_vendor/`.
-- Never import `torch` in `allegro_lyric_sync/project.py` or the no-inference re-export path.
-- Never fabricate alignment accuracy, timing, or memory numbers.
-- Never run `git push` or destructive git commands unless explicitly requested by the user.
+## Done when
+
+- Fast tests pass and Ruff reports zero errors on changed Python files. Reserve `slow` in `tests/` for real models or long regressions.
+- For desktop UI changes, pass `pnpm --dir desktop test` and `pnpm --dir desktop exec vue-tsc --noEmit`, and review screenshots across 1024×700, 1280×800 and 1440×900 in both Liquid Glass and 轻量渲染 (`perf-mode`) with zero horizontal overflow.
+- For memory or subprocess lifecycle changes, run the profiler above.
+- Cite each changed file and symbol with repo-relative paths and 1-based lines.
+- For `/swarm`, send `@verifier [done]` in at most 15 lines with paths, commands run and observed pass counts.
