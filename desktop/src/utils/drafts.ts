@@ -9,12 +9,37 @@ export interface Draft {
 let connection: Promise<IDBDatabase> | undefined
 
 function database() {
-  return connection ??= new Promise<IDBDatabase>((resolve, reject) => {
+  if (connection) return connection
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('allegro-drafts', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('projects')
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
+    const clear = () => {
+      if (connection === opening) connection = undefined
+    }
+    request.onsuccess = () => {
+      const db = request.result
+      if (connection !== opening) {
+        db.close()
+        return
+      }
+      db.onclose = clear
+      db.onversionchange = () => {
+        db.close()
+        clear()
+      }
+      resolve(db)
+    }
+    request.onerror = () => {
+      clear()
+      reject(request.error)
+    }
+    request.onblocked = () => {
+      clear()
+      reject(new Error('暂存数据库升级受阻'))
+    }
   })
+  connection = opening
+  return opening
 }
 
 // An empty path holds the last alignment that has never been saved.

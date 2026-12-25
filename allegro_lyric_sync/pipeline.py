@@ -347,7 +347,12 @@ def _ensure_readable_audio(
                 f"ffmpeg 抽取音轨失败（退出码 {proc.returncode}）: {stderr.strip()[:400]}"
             )
         if cached is not None:
-            _os.replace(target, cached)
+            try:
+                _os.replace(target, cached)
+            except PermissionError:
+                if not cached.is_file() or cached.stat().st_size <= 44:
+                    raise
+                target.unlink()
             _prune_audio_cache(work_dir)
             return cached, None
         return target, target

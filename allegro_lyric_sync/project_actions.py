@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -68,9 +69,16 @@ class ProjectActions:
         project = self.project.clone()
         for key in PATH_KEYS:
             value = getattr(self, key).get().strip()
+            existing = project.paths[key]
+            same_path = value == existing or (
+                bool(value and existing)
+                and os.path.normcase(os.path.normpath(value))
+                == os.path.normcase(os.path.normpath(existing))
+            )
+            if not reload_files and same_path:
+                continue
             value = str(Path(value).expanduser().resolve()) if value else ''
-            changed = value != project.paths[key]
-            if key != 'media' and (changed or reload_files):
+            if key != 'media':
                 track = 'ja' if key == 'lyrics' else key
                 project.texts[track] = read_track_lines(value) if value else ([] if track == 'ja' else None)
             project.paths[key] = value

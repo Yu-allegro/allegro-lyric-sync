@@ -129,7 +129,7 @@ def load_translations(path: Path | None) -> list[TranslationRow]:
                 )
         return rows
 
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue

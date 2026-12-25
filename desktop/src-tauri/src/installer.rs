@@ -25,11 +25,23 @@ struct Active {
 #[derive(Default)]
 pub struct Setup(Mutex<Active>);
 
+struct ResetGuard<'a>(&'a Setup);
+
+impl Drop for ResetGuard<'_> {
+    fn drop(&mut self) {
+        let setup = self.0;
+        *setup.0.lock().unwrap_or_else(|e| e.into_inner()) = Active::default();
+    }
+}
+
 impl Setup {
     pub fn cancel(&self) {
-        let mut state = self.0.lock().unwrap();
-        state.cancelled = true;
-        if let Some(pid) = state.pid {
+        let pid = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.cancelled = true;
+            state.pid
+        };
+        if let Some(pid) = pid {
             python_runner::kill_process_tree(pid);
         }
     }
@@ -59,11 +71,28 @@ fn command(exe: &Path, root: &Path) -> Command {
     c
 }
 
+fn drain_progress_stream<R: BufRead>(
+    mut reader: R,
+    mut on_event: impl FnMut(Value),
+) -> std::io::Result<()> {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            return Ok(());
+        }
+        if let Ok(event) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&buf)) {
+            if event["label"].is_string() {
+                on_event(event);
+            }
+        }
+    }
+}
+
 fn run(app: &AppHandle, root: &Path, cmd: &mut Command) -> Result<(), String> {
     let setup = app.state::<Setup>();
     let log = root.join("setup.log");
-    let mut state = setup.0.lock().unwrap();
-    if state.cancelled {
+    if setup.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
         return Err("已停止安装".into());
     }
     let mut child = cmd
@@ -71,22 +100,26 @@ fn run(app: &AppHandle, root: &Path, cmd: &mut Command) -> Result<(), String> {
         .stderr(fs::File::create(&log).map_err(err)?)
         .spawn()
         .map_err(err)?;
-    state.pid = Some(child.id());
-    drop(state);
-    let output = BufReader::new(child.stdout.take().unwrap());
-    for line in output.lines().map_while(Result::ok) {
-        if let Ok(event) = serde_json::from_str::<Value>(&line) {
-            if event["label"].is_string() {
-                let _ = app.emit("setup-progress", event);
-            }
-        }
+    let cancelled = {
+        let mut state = setup.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.pid = Some(child.id());
+        state.cancelled
+    };
+    if cancelled {
+        python_runner::kill_process_tree(child.id());
     }
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let drained = drain_progress_stream(output, |event| {
+        let _ = app.emit("setup-progress", event);
+    });
     let status = child.wait();
-    let mut state = setup.0.lock().unwrap();
+    let mut state = setup.0.lock().unwrap_or_else(|e| e.into_inner());
     state.pid = None;
     if state.cancelled {
         return Err("已停止安装，重新选择同一目录可续传模型".into());
     }
+    drop(state);
+    drained.map_err(err)?;
     if !status.map_err(err)?.success() {
         let reason = fs::read_to_string(&log).unwrap_or_default();
         return Err(format!(
@@ -115,6 +148,9 @@ fn bootstrap(app: &AppHandle, root: &Path) -> Result<PathBuf, String> {
             command(&system.join("curl.exe"), root)
                 .args([
                     "-q",
+                    "-L",
+                    "--proto-redir",
+                    "=https",
                     "--proto",
                     "=https",
                     "--fail",
@@ -130,6 +166,7 @@ fn bootstrap(app: &AppHandle, root: &Path) -> Result<PathBuf, String> {
                 .arg(WHEEL),
         )?;
         if !verified(&wheel, WHEEL_SHA) {
+            fs::remove_file(&wheel).map_err(err)?;
             return Err("uv 下载校验失败".into());
         }
         run(
@@ -144,6 +181,7 @@ fn bootstrap(app: &AppHandle, root: &Path) -> Result<PathBuf, String> {
             ]),
         )?;
         if !verified(&uv, UV_SHA) {
+            fs::remove_file(&uv).map_err(err)?;
             return Err("uv 程序校验失败".into());
         }
         let _ = fs::remove_file(&wheel);
@@ -211,7 +249,7 @@ pub fn install(
 ) -> Result<(), String> {
     let setup = app.state::<Setup>();
     {
-        let mut state = setup.0.lock().unwrap();
+        let mut state = setup.0.lock().unwrap_or_else(|e| e.into_inner());
         if state.running {
             return Err("已有安装任务".into());
         }
@@ -220,7 +258,8 @@ pub fn install(
             ..Default::default()
         };
     }
-    let result = (|| {
+    let _reset = ResetGuard(&setup);
+    {
         if !matches!(profile.as_str(), "models" | "cpu" | "cuda")
             || (profile == "models" && keys.is_empty())
             || keys.iter().any(|k| {
@@ -242,7 +281,10 @@ pub fn install(
         let root = parent.join("Allegro-Managed-v1");
         if !root.exists() {
             fs::create_dir(&root).map_err(err)?;
-            fs::write(root.join(".allegro-managed"), b"1").map_err(err)?;
+            if let Err(error) = fs::write(root.join(".allegro-managed"), b"1") {
+                fs::remove_dir(&root).map_err(err)?;
+                return Err(err(error));
+            }
         }
         if fs::read(root.join(".allegro-managed")).ok().as_deref() != Some(b"1") {
             return Err("目标不是本应用创建的目录，请另选位置".into());
@@ -268,8 +310,7 @@ pub fn install(
                 .arg(&profile)
                 .args(&keys),
         )?;
-        let state = setup.0.lock().unwrap();
-        if state.cancelled {
+        if setup.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
             return Err("已停止安装，未更改设置".into());
         }
         let mut settings = python_runner::load_desktop_settings(app);
@@ -277,14 +318,21 @@ pub fn install(
         commit_install(&root, &profile, || {
             python_runner::save_desktop_settings(app, &settings)
         })
-    })();
-    *setup.0.lock().unwrap() = Active::default();
-    result
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_survives_invalid_utf8_until_eof() {
+        let mut input = &b"\x81\n{\"label\":\"ok\"}\r\n\xff\n{\"label\":\"done\"}\n\xfe"[..];
+        let mut events = Vec::new();
+        drain_progress_stream(&mut input, |event| events.push(event)).unwrap();
+        assert!(input.is_empty());
+        assert_eq!(events, [json!({"label":"ok"}), json!({"label":"done"})]);
+    }
 
     #[test]
     fn only_committed_cuda_install_removes_legacy_worker() {

@@ -57,6 +57,7 @@ function onDialogClose() {
 }
 
 function closeDialog() {
+  if (store.downloadingUpdate) return
   dialogRef.value?.close('')
 }
 </script>
@@ -74,7 +75,7 @@ function closeDialog() {
       <div class="flex items-start justify-between gap-3">
         <div>
           <h1 id="update-title" class="text-[16px] font-bold tracking-[-0.015em] text-[var(--fg)]">
-            应用内更新（OTA）
+            检查与安装更新
           </h1>
           <p class="mt-0.5 text-[12.5px] text-[var(--fg-secondary)]">
             当前版本 <span class="font-semibold tabular-nums text-[var(--fg)]">v{{ CURRENT_VERSION }}</span> · 升级会同步更新界面、导出引擎与内置 Python 对齐源码，外部模型与环境保持不变。
@@ -83,6 +84,7 @@ function closeDialog() {
         <button
           type="button"
           aria-label="关闭弹窗"
+          :disabled="store.downloadingUpdate"
           class="btn-tactile btn-secondary-studio rounded-full p-1.5 text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
           @click="closeDialog"
         >

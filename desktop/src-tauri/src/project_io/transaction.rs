@@ -1,6 +1,7 @@
 //! Stage and back up the whole batch before changing any destination.
 use super::write_atomic_utf8;
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -45,11 +46,28 @@ fn rollback(entries: &[Entry]) -> Vec<String> {
     errors
 }
 
+fn output_dir(target: &Path) -> &Path {
+    target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 pub(super) fn publish(rendered: Vec<(PathBuf, String)>) -> Result<Vec<String>, String> {
-    let directory = rendered
-        .first()
-        .and_then(|(target, _)| target.parent())
-        .ok_or("请选择输出格式")?;
+    let (first, _) = rendered.first().ok_or("请选择输出格式")?;
+    let directory = output_dir(first);
+    let mut names = HashSet::new();
+    for (target, _) in &rendered {
+        if output_dir(target) != directory {
+            return Err("同一批导出文件必须位于同一目录".into());
+        }
+        let name = target.file_name().ok_or("文件名无效")?;
+        #[cfg(windows)]
+        let name = name.to_string_lossy().to_lowercase();
+        if !names.insert(name) {
+            return Err(format!("导出文件名重复：{}", target.display()));
+        }
+    }
     let failed = |e: io::Error| format!("准备导出失败：{} — {e}", directory.display());
     fs::create_dir_all(directory).map_err(failed)?;
     let work = tempfile::Builder::new()
@@ -86,11 +104,34 @@ pub(super) fn publish(rendered: Vec<(PathBuf, String)>) -> Result<Vec<String>, S
         .collect())
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::os::windows::fs::OpenOptionsExt;
 
+    #[test]
+    fn bare_filename_uses_current_directory() {
+        assert_eq!(output_dir(Path::new("song.srt")), Path::new("."));
+    }
+
+    #[test]
+    fn duplicate_and_mixed_directories_fail_before_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("first/song.srt");
+        for other in [file.clone(), dir.path().join("second/song.ass")] {
+            assert!(publish(vec![(file.clone(), "a".into()), (other, "b".into())]).is_err());
+            assert!(!file.parent().unwrap().exists());
+        }
+        #[cfg(windows)]
+        assert!(publish(vec![
+            (file.clone(), "a".into()),
+            (file.with_extension("SRT"), "b".into())
+        ])
+        .is_err());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn locked_last_file_rolls_back_overwrite_and_creation() {
         let dir = tempfile::tempdir().unwrap();

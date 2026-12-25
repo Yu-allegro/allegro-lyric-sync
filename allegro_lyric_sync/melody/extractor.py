@@ -10,8 +10,7 @@ f0 백엔드는 MelodySettings.f0_model로 선택한다 (기본 rmvpe, 가중치
 자동 폴백). 두 백엔드 모두 폴리포닉 믹스에서도 동작하지만, 반주가 큰 곡에서는
 기타/베이스 피치가 노트에 섞인다 — 그래서 기본적으로 demucs로 보컬을 분리한 뒤
 f0를 뽑는다 (EVERYRIC_MELODY_SEPARATE_VOCALS, demucs 미설치·실패 시 믹스로 폴백).
-torchfcpe 미설치 시 조용히 비활성화된다 (RMVPE만으로는 폴백 경로가 없어 최소
-torchfcpe는 필요).
+선택한 RMVPE 가중치와 torchfcpe를 모두 사용할 수 없으면 비활성화된다.
 """
 
 import logging
@@ -560,7 +559,7 @@ def notes_from_anchor_spans(
 
     # 2패스: 음이 바뀌는 인접 앵커의 공유 경계를 f0 전이점으로 옮긴다
     if snap_w > 0:
-        for prev, cur in zip(spans, spans[1:]):
+        for prev, cur in zip(spans, spans[1:], strict=False):
             if "melisma" in prev or "melisma" in cur:
                 continue
             if prev["i1"] != cur["i0"] or prev["midi"] == cur["midi"]:
@@ -660,6 +659,8 @@ class MelodyExtractor:
         self.last_key: dict | None = None
 
     def is_available(self) -> bool:
+        if self.config.f0_model == "rmvpe" and self.config.rmvpe_model_path.is_file():
+            return True
         try:
             import torchfcpe  # noqa: F401
 

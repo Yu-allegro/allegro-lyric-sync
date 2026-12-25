@@ -61,7 +61,7 @@ const depthOptions: Array<{ value: AlignDepth; title: string; desc: string }> = 
 const mmsUnavailable = computed(() => {
   if (!store.runtime) return '正在检测模型…'
   if (store.runtime.mmsStatus === 'disabled') return '环境配置已关闭 MMS'
-  if (store.runtime.mmsStatus !== 'ready') return '未找到完整权重，请检查 .models/mms-karaoke'
+  if (store.runtime.mmsStatus !== 'ready') return '未找到完整的 MMS 权重，请在「模型管理与向导」中检查或下载'
   return store.alignForm.depth === 'fast' ? '快速预览不使用 MMS' : ''
 })
 
@@ -623,7 +623,7 @@ watch(
               <Square class="h-3.5 w-3.5 fill-current" />
               {{
                 store.alignStatus === 'stopping'
-                  ? '再次点击强制终止进程树'
+                  ? '再次点击立即强行终止'
                   : '安全停止（当前阶段结束后释放显存）'
               }}
             </button>

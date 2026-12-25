@@ -8,6 +8,7 @@ from allegro_lyric_sync.inference.prompt import SyncResult, WordSegment
 from allegro_lyric_sync.pipeline import LyricSyncPipeline
 from allegro_lyric_sync.qwen_rescue import (
     QwenRescueConfig,
+    _has_model_files,
     build_rescue_windows,
     find_qwen_model_path,
     map_aligned_items_to_lines,
@@ -20,6 +21,8 @@ def test_desktop_qwen_directory_priority(tmp_path, monkeypatch) -> None:
     model = tmp_path / ".models" / "qwen3-forced-aligner-0.6b"
     model.mkdir(parents=True)
     (model / "config.json").write_text("{}")
+    assert not _has_model_files(model)
+    (model / "model.safetensors").touch()
     monkeypatch.setenv("ALLEGRO_SYNC_ENV", str(tmp_path / "settings.env"))
     monkeypatch.delenv("ALLEGRO_QWEN_ALIGNER_DIR", raising=False)
     assert find_qwen_model_path() == model
@@ -28,6 +31,8 @@ def test_desktop_qwen_directory_priority(tmp_path, monkeypatch) -> None:
     override.mkdir()
     (override / "config.json").write_text("{}")
     monkeypatch.setenv("ALLEGRO_QWEN_ALIGNER_DIR", str(override))
+    assert find_qwen_model_path() is None
+    (override / "model.safetensors").touch()
     assert find_qwen_model_path() == override
 
 
@@ -222,3 +227,23 @@ def test_cli_parses_no_qwen_rescue_flag() -> None:
 
     disabled_args = parser.parse_args(["run", "song.mp4", "lyrics.txt", "--no-qwen-rescue"])
     assert disabled_args.no_qwen_rescue is True
+
+
+def test_resync_after_partial_match():
+    items = [("a", 0, 1), ("x", 1, 2), ("c", 2, 3), ("d", 3, 4)]
+    first, blank, last = map_aligned_items_to_lines(["ab", "", "cd"], items, 0, 4)
+    assert first is blank is None
+    assert [w["word"] for w in last] == ["c", "d"]
+
+
+def test_consecutive_collapsed_lines_use_rescued_bounds():
+    rows = [dict(text=t, start=s, end=e, confidence=c) for t, s, e, c in (
+        ("a", 0, 1, 1), ("b", 1, 1.1, 0), ("c", 1.1, 1.2, 0), ("d", 5, 6, 1)
+    )]
+    stats = rescue_low_confidence_lines(
+        rows, (np.zeros(6000), 1000), depth="fast",
+        config=QwenRescueConfig(window_pad_sec=5),
+        aligner_fn=lambda *_: [("b", 0, 2), ("c", 2.1, 4)],
+    )
+    assert stats.rescued_lines == 2
+    assert [(r["start"], r["end"]) for r in rows] == [(0, 1), (1, 3), (3.1, 5), (5, 6)]

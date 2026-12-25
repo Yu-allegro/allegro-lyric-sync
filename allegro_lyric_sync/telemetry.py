@@ -9,11 +9,14 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+_LOCK = threading.Lock()
+
 
 def _emit(**event) -> None:
     try:
-        sys.stdout.write("@@ALS@@" + json.dumps(event, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        with _LOCK:
+            sys.stdout.write("@@ALS@@" + json.dumps(event, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
     except (OSError, ValueError, UnicodeError):
         pass
 

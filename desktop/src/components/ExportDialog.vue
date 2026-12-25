@@ -155,22 +155,23 @@ async function handleExport(forceOverwrite = false) {
     return
   }
 
-  store.updateExportSettings({
+  const settings = {
     tracks: trackSpec,
     formats: [...selectedFormats.value],
     outdir: outdir.value.trim(),
-  })
+  }
 
   exporting.value = true
   try {
     if (!forceOverwrite) {
-      const existing = await store.checkExportConflicts()
+      const existing = await store.checkExportConflicts(settings)
       if (existing.length > 0) {
         conflicts.value = existing
         return
       }
     }
     conflicts.value = []
+    store.updateExportSettings(settings)
     exportedFiles.value = await store.runExport()
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : String(err)

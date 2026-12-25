@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import InstallPanel from './InstallPanel.vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { attachDialogLightDismiss } from '../utils/dialogFallback'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { CheckCircle2, FolderOpen, X } from 'lucide-vue-next'
@@ -10,14 +11,26 @@ import { useProjectStore } from '../stores/project'
 const emit = defineEmits<{ doctor: [] }>()
 const store = useProjectStore()
 const dialog = ref<HTMLDialogElement>()
+let cleanupLightDismiss: (() => void) | undefined
+onMounted(() => {
+  cleanupLightDismiss = attachDialogLightDismiss(dialog.value!)
+})
+onBeforeUnmount(() => cleanupLightDismiss?.())
+
 const checking = ref(false)
 const installingTab = ref(false)
 const busy = computed(() => checking.value || store.installing)
 async function installed() {
-  await store.loadRuntime()
+  checking.value = true
+  try {
+    await store.loadRuntime()
+  } finally {
+    checking.value = false
+  }
   paths.value = { ...store.runtime?.modelPaths }
   store.modelReport = null
   installingTab.value = false
+  if (!dialog.value?.open) return
   await inspect(false)
 }
 const paths = ref<Record<string, string>>({})
@@ -102,7 +115,7 @@ function finish() {
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="models-title" class="app-dialog models"
+  <dialog ref="dialog" :closedby="busy ? 'none' : 'any'" aria-labelledby="models-title" class="app-dialog models"
     @cancel="busy && $event.preventDefault()">
     <header class="flex items-center justify-between px-6 pt-5 pb-3">
       <h1 id="models-title" class="text-lg font-bold">模型管理与首次设置</h1>

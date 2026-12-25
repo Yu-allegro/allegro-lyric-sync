@@ -38,7 +38,6 @@ watch(vocals, () => {
   waveMode.value = vocals.value ? 'both' : 'mix'
 }, { immediate: true })
 
-const wordMode = ref(false)
 const pxPerSec = ref(95)
 const viewStart = ref(0)
 const hoverCursor = ref<'default' | 'ew-resize' | 'grab' | 'grabbing' | 'crosshair'>('default')
@@ -163,7 +162,7 @@ function waveformShape(layer: WaveformPayload, cssW: number, waveMid: number, wa
 }
 
 function drawCanvas() {
-  if (wordMode.value) return
+  if (store.wordMode) return
   const canvas = canvasRef.value
   if (!canvas) return
   const dpr = window.devicePixelRatio || 1
@@ -461,7 +460,9 @@ function hitTestTrack(x: number, y: number): { kind: 'ruler' | 'start' | 'end' |
     const x0 = timeToX(segs[i].start)
     const x1 = timeToX(segs[i].end)
     if (x < x0 - EDGE_HIT_PX || x > x1 + EDGE_HIT_PX) continue
-    if (Math.abs(x - x0) <= EDGE_HIT_PX && x <= x1) {
+    if (i > 0 && x < x0 && x < timeToX(segs[i - 1].end)) continue
+    if (i + 1 < segs.length && x > x1 && x > timeToX(segs[i + 1].start)) continue
+    if (Math.abs(x - x0) <= EDGE_HIT_PX && x - x0 < x1 - x) {
       return { kind: 'start', index: i }
     }
     if (Math.abs(x - x1) <= EDGE_HIT_PX && x >= x0) {
@@ -489,6 +490,15 @@ function snapCandidateTime(t: number, ignoreIndex: number, candidates: number[])
   return best
 }
 
+function scrubTo(t: number) {
+  activeStopAt = null
+  store.playhead = t
+  if (store.isPlaying) {
+    store.playMode = 'continuous'
+    if (audioRef.value) audioRef.value.currentTime = t
+  }
+}
+
 function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return
   const canvas = canvasRef.value
@@ -502,10 +512,7 @@ function onPointerDown(e: PointerEvent) {
 
   if (hit.kind === 'ruler') {
     const t = Math.max(0, xToTime(x))
-    store.playhead = t
-    if (audioRef.value && store.isPlaying) {
-      audioRef.value.currentTime = t
-    }
+    scrubTo(t)
     dragState.value = {
       mode: 'playhead',
       index: -1,
@@ -589,10 +596,7 @@ function onPointerMove(e: PointerEvent) {
 
   if (st.mode === 'playhead') {
     const t = Math.max(0, Math.min(totalDuration.value, xToTime(x)))
-    store.playhead = t
-    if (audioRef.value && store.isPlaying) {
-      audioRef.value.currentTime = t
-    }
+    scrubTo(t)
     drawCanvas()
     return
   }
@@ -643,10 +647,6 @@ function onPointerMove(e: PointerEvent) {
 }
 
 function onPointerUp(e: PointerEvent) {
-  const canvas = canvasRef.value
-  if (canvas && canvas.hasPointerCapture(e.pointerId)) {
-    canvas.releasePointerCapture(e.pointerId)
-  }
   const st = dragState.value
   if (!st.mode) return
 
@@ -673,6 +673,13 @@ function onPointerUp(e: PointerEvent) {
     store.commitTiming(labelMap[st.mode], st.working, st.before)
   }
 
+  cancelDrag(e)
+}
+
+function cancelDrag(e?: PointerEvent) {
+  const canvas = canvasRef.value
+  if (e && canvas?.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+  if (!dragState.value.mode) return
   dragState.value = {
     mode: '',
     index: -1,
@@ -827,6 +834,8 @@ watch(
 )
 
 onMounted(() => {
+  if (canvasRef.value?.clientWidth) currentCanvasWidth = canvasRef.value.clientWidth
+  ensureTimeVisible(store.playhead)
   drawCanvas()
   if (canvasRef.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => drawCanvas())
@@ -895,8 +904,8 @@ onBeforeUnmount(() => {
           停止
         </button>
 
-        <button type="button" class="preview-control" :aria-pressed="wordMode"
-          @click="store.stopAudio(); wordMode = !wordMode">逐字校轴</button>
+        <button type="button" class="preview-control" :aria-pressed="store.wordMode"
+          @click="store.stopAudio(); store.wordMode = !store.wordMode">逐字校轴</button>
         <select v-model.number="store.playbackRate" class="preview-control" aria-label="试听倍速" title="逗号减速，句号加速">
           <option v-for="rate in rates" :key="rate" :value="rate">{{ rate }}×</option>
         </select>
@@ -925,7 +934,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 微调与对齐组 -->
-      <div v-if="!wordMode" class="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <div v-if="!store.wordMode" class="flex flex-wrap items-center gap-1.5 text-[12px]">
         <div class="lg-well inline-flex items-center rounded-full px-1.5 py-0.5 gap-0.5">
           <span class="px-1.5 text-[var(--fg-secondary)] font-medium">开始</span>
           <button
@@ -1008,7 +1017,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 空隙填充 / 偏移 / 缩放 -->
-      <div v-if="!wordMode" class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!store.wordMode" class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           :disabled="store.selectedIndices.length < 2"
@@ -1079,8 +1088,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <WordTimeline v-if="wordMode" :wave-mode="waveMode" />
-    <div v-show="!wordMode" class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
+    <WordTimeline v-if="store.wordMode" :wave-mode="waveMode" />
+    <div v-show="!store.wordMode" class="rounded-2xl border border-white/80 overflow-hidden bg-white/88 shadow-[inset_0_1px_2px_rgba(43,33,50,0.05)]">
       <canvas
         ref="canvasRef"
         class="block w-full select-none touch-none"
@@ -1088,13 +1097,14 @@ onBeforeUnmount(() => {
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
-        @pointercancel="onPointerUp"
+        @pointercancel="cancelDrag"
+        @lostpointercapture="cancelDrag"
         @wheel.prevent="onWheel"
       />
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--fg-muted)]">
-      <span v-if="wordMode">选择字词，拖动波形两侧手柄 · 方向键或按钮微调 10 ms · 连续字词共用边界 · Ctrl+Z 撤销</span>
+      <span v-if="store.wordMode">选择字词，拖动波形两侧手柄 · 方向键或按钮微调 10 ms · 连续字词共用边界 · Ctrl+Z 撤销</span>
       <span v-else>
         提示：拖动标尺跳转指针 · 拖动字幕边缘调整起止 · 拖动字幕块整体平移 · 空白处框选可多选句 · Ctrl+滚轮缩放
       </span>

@@ -75,6 +75,8 @@ export const useProjectStore = defineStore('project', () => {
   const filePath = ref<string>('')
   const project = ref<LyricProject | null>(null)
   const dirty = ref(false)
+  const wordMode = ref(false)
+  const editRevision = ref(0)
   const pendingAction = ref('')
   const guarding = ref(false)
   type Decision = 'save' | 'discard' | 'cancel'
@@ -305,8 +307,31 @@ export const useProjectStore = defineStore('project', () => {
     return typeof c === 'number' && c < LOW_CONFIDENCE_THRESHOLD
   }
 
+  const filteredIndices = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    const out: number[] = []
+    for (let i = 0; i < segments.value.length; i++) {
+      if (lowConfidenceOnly.value && !isLowConfidence(i)) continue
+      if (q) {
+        const ja = (segments.value[i].text || '').toLowerCase()
+        const ro = effectiveRomaji(i).toLowerCase()
+        const zh = effectiveZh(i).toLowerCase()
+        const en = effectiveEn(i).toLowerCase()
+        if (!ja.includes(q) && !ro.includes(q) && !zh.includes(q) && !en.includes(q)) {
+          continue
+        }
+      }
+      out.push(i)
+    }
+    return out
+  })
+
   let base = ''
   let draftTimer: ReturnType<typeof setTimeout> | undefined
+  function markEdited() {
+    dirty.value = true
+    editRevision.value++
+  }
   function draftError() {
     setStatus('暂存不可用，请按 Ctrl+S 手动保存工程', 'warning')
   }
@@ -317,18 +342,20 @@ export const useProjectStore = defineStore('project', () => {
       savedAt: Date.now(), base, project: JSON.parse(JSON.stringify(project.value)),
     }).catch(draftError)
   }
-  watch([project, dirty], () => {
+  watch([editRevision, dirty], () => {
     clearTimeout(draftTimer)
     if (dirty.value) draftTimer = setTimeout(flushDraft, 1500)
-  }, { deep: true })
+  })
 
   async function recoverDraft(path: string, original: string) {
     try {
       const draft = await draftFor(path)
       if (!draft || draft.base !== original || JSON.stringify(draft.project) === original) return
       const time = new Date(draft.savedAt).toLocaleString()
-      if (await ask(`发现「${draft.project.paths.media}」在 ${time} 的未保存暂存，是否恢复？`,
+      const name = draft.project.paths.media.split(/[\\/]/).pop() || '未命名工程'
+      if (await ask(`发现「${name}」在 ${time} 的未保存暂存，是否恢复？`,
         { title: '恢复工程', okLabel: '恢复', cancelLabel: '忽略' })) return draft.project
+      void draftFor(path, null).catch(draftError)
     } catch {
       draftError()
     }
@@ -393,10 +420,12 @@ export const useProjectStore = defineStore('project', () => {
     filePath.value = path
     project.value = data
     dirty.value = restored
+    if (restored) editRevision.value++
     mediaExists.value = exists
     reuseError.value = error
     history.clear()
     historyTick.value++
+    wordMode.value = false
     lowConfidenceOnly.value = false
     searchQuery.value = ''
 
@@ -509,7 +538,7 @@ export const useProjectStore = defineStore('project', () => {
       current.paths.media = chosen
       current.aligned_media = candidate.aligned_media
       reuseError.value = error
-      dirty.value = true
+      markEdited()
       setStatus('已重新关联音视频文件，正在生成试听波形…', 'info')
       await refreshWaveform(chosen)
       if (!waveformError.value) {
@@ -537,7 +566,7 @@ export const useProjectStore = defineStore('project', () => {
       }
       project.value.paths[trackKey] = chosen
       project.value.texts[trackKey] = lines
-      dirty.value = true
+      markEdited()
       setStatus(`已导入${labels[trackKey]}（${lines.length} 行）`, 'success')
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err), 'error')
@@ -555,7 +584,7 @@ export const useProjectStore = defineStore('project', () => {
       }
       if (project.value.texts.romaji[index] === value) return
       project.value.texts.romaji[index] = value
-      dirty.value = true
+      markEdited()
       return
     }
 
@@ -565,7 +594,7 @@ export const useProjectStore = defineStore('project', () => {
     }
     if (project.value.texts[field]![index] === value) return
     project.value.texts[field]![index] = value
-    dirty.value = true
+    markEdited()
   }
 
   function selectRow(
@@ -616,12 +645,8 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function selectAllRows() {
-    if (!segments.value.length) return
-    selectedIndices.value = segments.value.map((_, i) => i)
-    if (activeIndex.value === null) {
-      activeIndex.value = 0
-    }
-    selectionAnchor.value = 0
+    if (!filteredIndices.value.length) return
+    setSelectedRange(filteredIndices.value, activeIndex.value)
   }
 
   function commitTiming(
@@ -635,7 +660,7 @@ export const useProjectStore = defineStore('project', () => {
     history.push(label, before)
     historyTick.value++
     project.value.outcome.segments = cloneSegments(nextSegments)
-    dirty.value = true
+    markEdited()
     setStatus(feedback || `已完成：${label}`, 'success')
   }
 
@@ -644,6 +669,7 @@ export const useProjectStore = defineStore('project', () => {
     const idx = activeIndex.value
     const segs = project.value.outcome.segments
     const next = nudgeSegment(segs, idx, { startDelta, endDelta })
+    if (next[idx].start === segs[idx].start && next[idx].end === segs[idx].end) return
     const actionName =
       Math.abs(startDelta - endDelta) < 1e-9
         ? `平移第 ${idx + 1} 行`
@@ -655,10 +681,12 @@ export const useProjectStore = defineStore('project', () => {
 
   function updateLineTimingStrict(index: number, start: number, end: number) {
     if (!project.value?.outcome) return
-    const next = updateSegmentTiming(project.value.outcome.segments, index, start, end, {
+    const segs = project.value.outcome.segments
+    const next = updateSegmentTiming(segs, index, start, end, {
       preventOverlap: true,
       strict: true,
     })
+    if (next[index].start === segs[index].start && next[index].end === segs[index].end) return
     commitTiming(`修改第 ${index + 1} 行时间`, next)
   }
 
@@ -675,6 +703,7 @@ export const useProjectStore = defineStore('project', () => {
         preventOverlap: true,
         strict: true,
       })
+      if (next[idx].start === cur.start && next[idx].end === cur.end) return
       commitTiming(
         edge === 'start' ? `对齐第 ${idx + 1} 行开始到指针` : `对齐第 ${idx + 1} 行结束到指针`,
         next,
@@ -762,7 +791,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!res) return
     historyTick.value++
     project.value.outcome.segments = res.segments
-    dirty.value = true
+    markEdited()
     setStatus(`已撤销：${res.label}`, 'info')
   }
 
@@ -772,7 +801,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!res) return
     historyTick.value++
     project.value.outcome.segments = res.segments
-    dirty.value = true
+    markEdited()
     setStatus(`已重做：${res.label}`, 'info')
   }
 
@@ -811,21 +840,24 @@ export const useProjectStore = defineStore('project', () => {
     playMode.value = 'idle'
   }
 
-  function updateExportSettings(patch: {
-    tracks?: string
-    formats?: ExportFormatKey[]
-    outdir?: string
-  }) {
-    if (!project.value) return
-    if (patch.tracks !== undefined) project.value.tracks = patch.tracks
-    if (patch.formats !== undefined) project.value.formats = [...patch.formats]
-    if (patch.outdir !== undefined) project.value.outdir = patch.outdir
-    dirty.value = true
+  type ExportSettings = Pick<LyricProject, 'tracks' | 'formats' | 'outdir'>
+
+  function updateExportSettings(patch: Partial<ExportSettings>) {
+    const current = project.value
+    if (!current) return
+    const { tracks = current.tracks, formats = current.formats, outdir = current.outdir } = patch
+    const formatsChanged = formats.length !== current.formats.length ||
+      formats.some((format, i) => format !== current.formats[i])
+    if (tracks === current.tracks && outdir === current.outdir && !formatsChanged) return
+    current.tracks = tracks
+    current.outdir = outdir
+    if (formatsChanged) current.formats = [...formats]
+    markEdited()
   }
 
-  async function checkExportConflicts(): Promise<string[]> {
+  async function checkExportConflicts(settings: ExportSettings): Promise<string[]> {
     if (!project.value) return []
-    return checkExportConflictsCommand(project.value)
+    return checkExportConflictsCommand({ ...project.value, ...settings })
   }
 
   async function runExport(): Promise<string[]> {
@@ -916,7 +948,7 @@ export const useProjectStore = defineStore('project', () => {
       if (!silent) {
         const raw = err instanceof Error ? err.message : String(err)
         if (raw.includes('404') || raw.toLowerCase().includes('not found')) {
-          updateStatusText.value = '暂未在 GitHub Releases 检测到已发布的更新包（请先推送版本 Tag 构建首版 OTA）'
+          updateStatusText.value = '暂未获取到可用的新版本安装包，请稍后再试或前往发布页下载'
         } else {
           updateStatusText.value = `检查更新失败：${raw}`
         }
@@ -927,7 +959,8 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function installAvailableUpdate() {
-    if (!pendingUpdateHandle || downloadingUpdate.value) return
+    const handle = pendingUpdateHandle
+    if (!handle || downloadingUpdate.value) return
     if (alignStatus.value !== 'idle') {
       updateStatusText.value = '请先停止打轴或等待任务结束，再安装更新。'
       return
@@ -938,8 +971,9 @@ export const useProjectStore = defineStore('project', () => {
     updateStatusText.value = '正在下载更新安装包…'
     let downloaded = 0
     let total = 0
+    let discardedDirty = false
     try {
-      await pendingUpdateHandle.downloadAndInstall((event) => {
+      await handle.download((event) => {
         if (event.event === 'Started') {
           total = event.data.contentLength ?? 0
           downloaded = 0
@@ -954,8 +988,15 @@ export const useProjectStore = defineStore('project', () => {
           updateStatusText.value = '下载并校验完成，正在安装并重启…'
         }
       })
+      discardedDirty = dirty.value
+      await discardForExit()
+      await handle.install()
       await relaunchApp()
     } catch (err) {
+      if (discardedDirty) {
+        dirty.value = true
+        flushDraft()
+      }
       updateStatusText.value = `下载或安装更新失败：${err instanceof Error ? err.message : String(err)}`
     } finally {
       downloadingUpdate.value = false
@@ -1136,11 +1177,12 @@ export const useProjectStore = defineStore('project', () => {
     base = ''
     filePath.value = ''
     project.value = payload.project
-    dirty.value = true
+    markEdited()
     mediaExists.value = true
     reuseError.value = ''
     history.clear()
     historyTick.value++
+    wordMode.value = false
     lowConfidenceOnly.value = false
     searchQuery.value = ''
 
@@ -1174,6 +1216,8 @@ export const useProjectStore = defineStore('project', () => {
     filePath,
     project,
     dirty,
+    wordMode,
+    filteredIndices,
     mediaExists,
     reuseError,
     selectedIndices,

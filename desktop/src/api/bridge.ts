@@ -102,23 +102,17 @@ export async function subscribeAlignEvents(handlers: {
   onLog: (payload: AlignLogEvent) => void
   onFinished: (payload: AlignFinishedEvent) => void
 }): Promise<() => void> {
-  const unlistenProgress = await listen<AlignProgressEvent>('align://progress', (e) => {
-    handlers.onProgress(e.payload)
-  })
-  const unlistenLog = await listen<AlignLogEvent>('align://log', (e) => {
-    handlers.onLog(e.payload)
-  })
-  const unlistenFinished = await listen<AlignFinishedEvent>('align://finished', (e) => {
-    handlers.onFinished(e.payload)
-  })
-  const unlistenGpu = await listen<[number, number]>('align://gpu', (event) => {
-    handlers.onGpu(event.payload)
-  })
-  return () => {
-    unlistenGpu()
-    unlistenProgress()
-    unlistenLog()
-    unlistenFinished()
+  const listeners: Array<() => void> = []
+  const dispose = () => listeners.forEach(unlisten => unlisten())
+  try {
+    listeners.push(await listen<AlignProgressEvent>('align://progress', e => handlers.onProgress(e.payload)))
+    listeners.push(await listen<AlignLogEvent>('align://log', e => handlers.onLog(e.payload)))
+    listeners.push(await listen<AlignFinishedEvent>('align://finished', e => handlers.onFinished(e.payload)))
+    listeners.push(await listen<[number, number]>('align://gpu', e => handlers.onGpu(e.payload)))
+    return dispose
+  } catch (err) {
+    dispose()
+    throw err
   }
 }
 

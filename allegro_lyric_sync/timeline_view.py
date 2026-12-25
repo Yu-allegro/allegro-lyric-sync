@@ -1601,6 +1601,23 @@ class ShiftTimingDialog(tk.Toplevel):
         )
         return ms / 1000.0, start_index, None
 
+    def _effective_shift(
+        self, delta: float, start_index: int, indices: list[int] | None
+    ) -> tuple[list[dict], float]:
+        new_segs = shift_segments(
+            self._segments, delta, start_index=start_index, indices=indices
+        )
+        candidates = (
+            [i for i in indices if 0 <= i < len(self._segments)]
+            if indices is not None
+            else ([start_index] if 0 <= start_index < len(self._segments) else [])
+        )
+        if not candidates:
+            return new_segs, 0.0
+        first = min(candidates)
+        eff = round(float(new_segs[first]["start"]) - float(self._segments[first]["start"]), 3)
+        return new_segs, eff
+
     def _refresh_preview(self) -> None:
         try:
             delta, start_index, indices = self._parse_params()
@@ -1615,14 +1632,20 @@ class ShiftTimingDialog(tk.Toplevel):
             self.preview_label.configure(text="请输入非零偏移量。")
             self.apply_btn.state(["disabled"])
             return
-        direction = "延后" if delta > 0 else "提前"
+        _new_segs, eff = self._effective_shift(delta, start_index, indices)
+        if abs(eff) < 1e-6:
+            self.preview_label.configure(text="受相邻句或 00:00.000 边界限制，无法继续偏移。")
+            self.apply_btn.state(["disabled"])
+            return
+        direction = "延后" if eff > 0 else "提前"
         target_desc = (
             f"已选中的 {format_index_range(indices)}"
             if indices is not None
             else f"第 {start_index + 1}–{len(self._segments)} 行"
         )
+        note = "（已按边界限制）" if abs(eff) < abs(delta) - 1e-6 else ""
         self.preview_label.configure(
-            text=f"将把{target_desc}整体{direction} {abs(delta):.3f} 秒。"
+            text=f"将把{target_desc}整体{direction} {abs(eff):.3f} 秒{note}。"
         )
         self.apply_btn.state(["!disabled"])
 
@@ -1637,9 +1660,10 @@ class ShiftTimingDialog(tk.Toplevel):
         if abs(delta) < 1e-6:
             self.destroy()
             return
-        new_segs = shift_segments(
-            self._segments, delta, start_index=start_index, indices=indices
-        )
-        label = f"整体偏移 {delta:+.3f}s"
+        new_segs, eff = self._effective_shift(delta, start_index, indices)
+        if abs(eff) < 1e-6:
+            self.destroy()
+            return
+        label = f"整体偏移 {eff:+.3f}s"
         self._on_apply(new_segs, label)
         self.destroy()

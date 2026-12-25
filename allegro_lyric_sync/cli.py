@@ -211,7 +211,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     written = _export(blocks, tracks, formats, out_dir, media.stem, outcome)
 
-    confs = [s["confidence"] for s in outcome.segments if s.get("confidence")]
+    confs = [s["confidence"] for s in outcome.segments if s.get("confidence") is not None]
     print()
     print(f"完成：{len(blocks)} 个字幕块")
     print(f"  深度       {outcome.depth}   引擎 {outcome.engine}")
@@ -248,7 +248,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     from allegro_lyric_sync.caption_out import CaptionBlock
 
     src = Path(args.result).expanduser()
-    payload = json.loads(src.read_text(encoding="utf-8"))
+    payload = json.loads(src.read_text(encoding="utf-8-sig"))
     blocks = [
         CaptionBlock(
             index=b.get("index", i + 1), start=b["start"], end=b["end"],

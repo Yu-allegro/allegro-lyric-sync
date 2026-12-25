@@ -152,33 +152,77 @@ pub struct StopAlignResult {
     pub message: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct ActiveJob {
-    pub pid: u32,
-    pub cancel_file: PathBuf,
-    pub stop_requested: bool,
-    pub force_requested: bool,
+#[derive(Default)]
+struct ActiveJob {
+    pid: Option<u32>,
+    cancel_file: Option<PathBuf>,
+    stop_requested: bool,
+    force_requested: bool,
 }
 
 #[derive(Default)]
-pub struct AlignRunnerState(pub Arc<Mutex<Option<ActiveJob>>>);
+pub struct AlignRunnerState(Arc<Mutex<Option<ActiveJob>>>);
 
-impl AlignRunnerState {
-    pub fn kill_active_if_any(&self) {
-        let pid_opt = {
-            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(job) = guard.as_mut() {
-                job.force_requested = true;
-                let _ = fs::write(&job.cancel_file, b"stop");
-                Some(job.pid)
-            } else {
-                None
+struct StartGuard<'a> {
+    runner: &'a AlignRunnerState,
+    handed_off: bool,
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            let job = self.runner.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(pid) = job.and_then(|j| j.pid) {
+                kill_process_tree(pid);
             }
-        };
-        if let Some(pid) = pid_opt {
-            kill_process_tree(pid);
         }
     }
+}
+
+impl AlignRunnerState {
+    fn reserve(&self) -> Result<StartGuard<'_>, String> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err("当前已有打轴任务正在运行，请等待完成或先停止".into());
+        }
+        *slot = Some(ActiveJob::default());
+        Ok(StartGuard { runner: self, handed_off: false })
+    }
+
+    fn started(&self, pid: u32, cancel_file: PathBuf) -> Result<(), String> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let job = slot.as_mut().expect("reserved job");
+        job.pid = Some(pid);
+        job.cancel_file = Some(cancel_file.clone());
+        let (force, stop) = (job.force_requested, job.stop_requested);
+        drop(slot);
+        if force {
+            kill_process_tree(pid);
+        } else if stop {
+            request_stop(&cancel_file)?;
+        }
+        Ok(())
+    }
+
+    pub fn kill_active_if_any(&self) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(job) = slot.as_mut() {
+            job.force_requested = true;
+            let pid = job.pid;
+            let cancel = job.cancel_file.clone();
+            drop(slot);
+            if let Some(path) = cancel {
+                let _ = request_stop(&path);
+            }
+            if let Some(pid) = pid {
+                kill_process_tree(pid);
+            }
+        }
+    }
+}
+
+fn request_stop(path: &Path) -> Result<(), String> {
+    fs::write(path, b"stop").map_err(|e| format!("写入停止标记失败: {e}"))
 }
 
 pub fn map_min_depth(depth: &str) -> Option<String> {
@@ -368,7 +412,7 @@ pub fn find_env_file(
             }
         }
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, debug_assertions))]
     {
         let fallback = Path::new(r"D:\视频\pjsk-lyric-sync\.env");
         if fallback.is_file() {
@@ -441,10 +485,6 @@ pub fn find_python(override_path: &str, repo_root: Option<&Path>) -> (Option<Pat
         }
     }
     if cfg!(windows) {
-        candidates.push((
-            "默认 Everyric2 环境".to_string(),
-            PathBuf::from(r"D:\Everyric2-master\.venv\Scripts\python.exe"),
-        ));
         if let Some(p) = find_in_path(&["python.exe"]) {
             candidates.push(("系统 PATH".to_string(), p));
         }
@@ -458,6 +498,14 @@ pub fn find_python(override_path: &str, repo_root: Option<&Path>) -> (Option<Pat
             return (Some(cand), notes);
         }
         notes.push(format!("未找到（{source}）：{}", cand.display()));
+    }
+    #[cfg(all(windows, debug_assertions))]
+    {
+        let fallback = PathBuf::from(r"D:\Everyric2-master\.venv\Scripts\python.exe");
+        if fallback.is_file() {
+            notes.push(format!("已定位 Python（默认 Everyric2 环境）：{}", fallback.display()));
+            return (Some(fallback), notes);
+        }
     }
     (None, notes)
 }
@@ -508,10 +556,13 @@ fn managed_ffmpeg(python: &Path) -> Option<PathBuf> {
     (scripts.ancestors().any(|dir| dir.join(".allegro-managed").is_file()) && binary.is_file()).then_some(binary)
 }
 
-pub fn desktop_ffmpeg(settings: &DesktopSettings) -> String {
-    managed_ffmpeg(Path::new(&settings.python_path_override))
+pub fn desktop_ffmpeg(env_file: Option<&Path>, python: Option<&Path>) -> String {
+    python.and_then(managed_ffmpeg)
         .map(|path| path.display().to_string())
-        .unwrap_or_else(audio_preview::find_ffmpeg)
+        .unwrap_or_else(|| match env_file {
+            Some(file) => audio_preview::find_ffmpeg_with_env(Some(file)),
+            None => audio_preview::find_ffmpeg(),
+        })
 }
 
 pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -> RuntimeInfo {
@@ -519,7 +570,7 @@ pub fn build_runtime_info(app: Option<&AppHandle>, settings: &DesktopSettings) -
     let (python_opt, mut notes) = find_python(&settings.python_path_override, repo_root.as_deref());
     let env_file = find_env_file(app, settings, repo_root.as_deref());
     let env_file_exists = env_file.is_some();
-    let ffmpeg_cmd = desktop_ffmpeg(settings);
+    let ffmpeg_cmd = desktop_ffmpeg(env_file.as_deref(), python_opt.as_deref());
     let ffmpeg_ok = check_ffmpeg_available(&ffmpeg_cmd);
 
     if repo_root.is_none() {
@@ -736,7 +787,10 @@ pub fn preview_lyrics_file(path: &str) -> Result<LyricsPreviewResult, String> {
 pub fn kill_process_tree(pid: u32) {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill");
+        let taskkill = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32/taskkill.exe"))
+            .unwrap_or_else(|| PathBuf::from("taskkill"));
+        let mut cmd = Command::new(taskkill);
         cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::null());
@@ -756,12 +810,8 @@ pub fn start_align_impl(
     runner: &AlignRunnerState,
     req: StartAlignRequest,
 ) -> Result<(), String> {
-    {
-        let guard = runner.0.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_some() {
-            return Err("当前已有打轴任务正在运行，请等待完成或先停止".to_string());
-        }
-    }
+    let mut reservation = runner.reserve()?;
+    project_io::validate_align_options(&req.depth, &req.formats)?;
 
     let settings = load_desktop_settings(app);
     let (repo_opt, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
@@ -880,20 +930,12 @@ pub fn start_align_impl(
         .map_err(|e| format!("启动 Python 打轴进程失败: {e}"))?;
     let pid = child.id();
 
-    {
-        let mut guard = runner.0.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(ActiveJob {
-            pid,
-            cancel_file: cancel_path,
-            stop_requested: false,
-            force_requested: false,
-        });
-    }
+    runner.started(pid, cancel_path)?;
 
     let state_arc = Arc::clone(&runner.0);
     let app_handle = app.clone();
 
-    thread::spawn(move || {
+    thread::Builder::new().spawn(move || {
         // Keep TempDir alive for the full lifetime of the job thread.
         let _keep_dir = work_dir;
         run_job_monitor(
@@ -911,7 +953,8 @@ pub fn start_align_impl(
             original_media,
             aligned_lyrics,
         );
-    });
+    }).map_err(|e| format!("启动打轴监控线程失败: {e}"))?;
+    reservation.handed_off = true;
 
     Ok(())
 }
@@ -1116,12 +1159,14 @@ fn run_job_monitor(
 
     let (force_requested, stop_requested) = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        let flags = guard
-            .as_ref()
-            .map(|j| (j.force_requested, j.stop_requested))
-            .unwrap_or((false, false));
-        *guard = None;
-        flags
+        match guard.as_ref() {
+            Some(job) if job.pid == Some(pid) => {
+                let flags = (job.force_requested, job.stop_requested);
+                *guard = None;
+                flags
+            }
+            _ => return,
+        }
     };
 
     // Ensure no child ffmpeg/OWSM subprocess survived.
@@ -1393,20 +1438,25 @@ pub fn stop_align_impl(runner: &AlignRunnerState, force: bool) -> Result<StopAli
         });
     };
 
-    if force || job.stop_requested {
+    if force || job.stop_requested || job.force_requested {
         job.force_requested = true;
         let pid = job.pid;
         drop(guard);
-        kill_process_tree(pid);
+        if let Some(pid) = pid {
+            kill_process_tree(pid);
+        }
         return Ok(StopAlignResult {
             state: "forced".to_string(),
-            message: "已强制终止打轴进程树".to_string(),
+            message: "已请求强制终止打轴进程树".to_string(),
         });
     }
 
     job.stop_requested = true;
-    fs::write(&job.cancel_file, b"stop")
-        .map_err(|e| format!("写入停止标记失败: {e}"))?;
+    let cancel = job.cancel_file.clone();
+    drop(guard);
+    if let Some(path) = cancel {
+        request_stop(&path)?;
+    }
     Ok(StopAlignResult {
         state: "graceful".to_string(),
         message: "已请求安全停止，正在等待当前阶段结束并释放显存（再点一次可强制终止）".to_string(),
@@ -1416,6 +1466,63 @@ pub fn stop_align_impl(runner: &AlignRunnerState, force: bool) -> Result<StopAli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_ffmpeg_follows_python_path_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let python = root.join("python.exe");
+        let ffmpeg = root.join("ffmpeg.exe");
+        fs::write(root.join(".allegro-managed"), "1").unwrap();
+        fs::write(&python, "").unwrap();
+        fs::write(&ffmpeg, "").unwrap();
+        fs::write(root.join("python-path.txt"), python.to_str().unwrap()).unwrap();
+        let (resolved, _) = find_python("", Some(root));
+        assert_eq!(desktop_ffmpeg(None, resolved.as_deref()), ffmpeg.to_string_lossy());
+    }
+
+    #[test]
+    fn align_options_match_project_contract() {
+        let validate = project_io::validate_align_options;
+        assert!(validate("auto", &["srt".into()]).is_ok());
+        assert!(validate("bad", &["srt".into()]).is_err());
+        assert!(validate("auto", &["srt".into(), "srt".into()]).is_err());
+        assert!(validate("fast", &["bad".into()]).is_err());
+    }
+
+    #[test]
+    fn starting_reserves_slot_and_remembers_shutdown() {
+        let runner = AlignRunnerState::default();
+        assert_eq!(stop_align_impl(&runner, false).unwrap().state, "idle");
+        let guard = runner.reserve().unwrap();
+        assert!(runner.reserve().is_err());
+        runner.kill_active_if_any();
+        assert!(runner.0.lock().unwrap().as_ref().unwrap().force_requested);
+        drop(guard);
+        let _next = runner.reserve().unwrap();
+        assert_eq!(stop_align_impl(&runner, false).unwrap().state, "graceful");
+        assert_eq!(stop_align_impl(&runner, false).unwrap().state, "forced");
+    }
+
+    #[test]
+    fn graceful_stop_before_and_after_pid_writes_marker() {
+        for early in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let cancel = tmp.path().join("cancel");
+            let runner = AlignRunnerState::default();
+            let mut guard = runner.reserve().unwrap();
+            if early {
+                assert_eq!(stop_align_impl(&runner, false).unwrap().state, "graceful");
+            }
+            guard.handed_off = true;
+            runner.started(42, cancel.clone()).unwrap();
+            if !early {
+                assert_eq!(stop_align_impl(&runner, false).unwrap().state, "graceful");
+            }
+            assert_eq!(fs::read(cancel).unwrap(), b"stop");
+            assert!(runner.reserve().is_err());
+        }
+    }
 
     #[test]
     fn min_depth_maps_auto_to_none() {

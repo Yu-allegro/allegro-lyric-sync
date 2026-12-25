@@ -118,3 +118,41 @@ describe('timing helpers', () => {
     expect(redone?.segments[0].start).toBe(0.8)
   })
 })
+
+it('translates four-decimal lines without collapsing child spans', () => {
+  const spans = [{ start: 1.1001, end: 1.2001 }]
+  const rows = [{ text: '詞', start: 1.0001, end: 2.0004, words: spans,
+    pron_segments: spans, pron_segs: { romaji: spans } }]
+  for (const [row] of [
+    shiftSegments(rows, 1),
+    nudgeSegment(rows, 0, { startDelta: 1, endDelta: 1 }),
+    updateSegmentTiming(rows, 0, 2, 3),
+  ]) {
+    for (const list of [row.words, row.pron_segments, row.pron_segs?.romaji]) {
+      expect(list).toEqual([{ start: 2.1, end: 2.2 }])
+    }
+  }
+})
+
+it('limits fromActive and disjoint selections by the nearest unselected neighbor', () => {
+  const rows = makeSampleSegments()
+  rows[0].end = 2.0004
+  const fromActive = shiftSegments(rows, -4, { startIndex: 1 })
+  expect(fromActive[1].start).toBe(rows[0].end)
+  expect(fromActive[2].start).toBe(5.65)
+  const selected = shiftSegments(rows, 5, { indices: [0, 2] })
+  expect(selected[0].end).toBe(rows[1].start)
+  expect(selected[1]).toEqual(rows[1])
+  expect(selected[2].start).toBe(6.35)
+  expect(shiftSegments(rows, -4, { indices: [1] })[1].start).toBe(rows[0].end)
+})
+
+it('preserves preexisting overlapping rows without inverting start/end', () => {
+  const rows = [
+    { text: 'A', start: 0, end: 5 },
+    { text: 'B', start: 1, end: 2 },
+  ]
+  const shifted = shiftSegments(rows, -0.5, { indices: [1] })
+  expect(shifted[1].start).toBe(1)
+  expect(shifted[1].end).toBe(2)
+})

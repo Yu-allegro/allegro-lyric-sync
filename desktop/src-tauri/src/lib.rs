@@ -3,7 +3,7 @@ mod installer;
 mod project_io;
 mod python_runner;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 
@@ -68,7 +68,11 @@ async fn prepare_waveform(app: AppHandle, media_path: String) -> Result<Waveform
         .path()
         .app_cache_dir()
         .map_err(|e| format!("无法获取缓存目录: {e}"))?;
-    let ffmpeg = python_runner::desktop_ffmpeg(&python_runner::load_desktop_settings(&app));
+    let settings = python_runner::load_desktop_settings(&app);
+    let (repo, _) = python_runner::find_repo_root_for_app(Some(&app), &settings.repo_root_override);
+    let (python, _) = python_runner::find_python(&settings.python_path_override, repo.as_deref());
+    let env = python_runner::find_env_file(Some(&app), &settings, repo.as_deref());
+    let ffmpeg = python_runner::desktop_ffmpeg(env.as_deref(), python.as_deref());
     let payload =
         tokio_free_spawn(move || audio_preview::prepare_preview_audio(&media_path, &cache_dir, &ffmpeg))
             .await?;
@@ -148,16 +152,70 @@ where
         .map_err(|e| format!("后台任务执行失败: {e}"))?
 }
 
-pub fn open_folder_path(path: &str) -> Result<(), String> {
-    let target = Path::new(path);
-    let folder = if target.is_file() {
-        target.parent().unwrap_or(target)
+fn is_network_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next() {
+        use std::path::Prefix;
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)) {
+            return true;
+        }
+    }
+    let raw = path.to_string_lossy();
+    raw.starts_with(r"\\") || raw.starts_with("//")
+}
+
+fn resolve_open_folder_target(path: &str) -> Result<PathBuf, String> {
+    let invalid = "无法打开：目标不是有效的本地目录";
+    if path.trim().is_empty() || is_network_path(Path::new(path.trim())) {
+        return Err(invalid.into());
+    }
+    let resolved = project_io::resolve_clean_path(path);
+    if is_network_path(&resolved) {
+        return Err(invalid.into());
+    }
+    let folder = if resolved.is_file() {
+        resolved.parent().ok_or(invalid)?
     } else {
-        target
+        &resolved
     };
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err(invalid.into());
+    }
+    Ok(folder.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_folder_accepts_local_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.txt");
+        std::fs::write(&file, "").unwrap();
+        for target in [dir.path(), file.as_path()] {
+            assert_eq!(resolve_open_folder_target(target.to_str().unwrap()).unwrap(), dir.path());
+        }
+        assert!(resolve_open_folder_target(dir.path().join("missing").to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn open_folder_rejects_invalid_targets() {
+        for path in ["", "  ", "https://example.org", "calc.exe", r"/select,C:\Windows",
+                     r" \\attacker\share", "//attacker/share", r"\\?\UNC\attacker\share"] {
+            assert!(resolve_open_folder_target(path).is_err(), "{path}");
+        }
+    }
+}
+
+pub fn open_folder_path(path: &str) -> Result<(), String> {
+    let folder = resolve_open_folder_target(path)?;
     #[cfg(windows)]
     {
-        Command::new("explorer")
+        let explorer = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("explorer.exe"))
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        Command::new(explorer)
             .arg(folder)
             .spawn()
             .map_err(|e| format!("无法打开文件夹: {e}"))?;

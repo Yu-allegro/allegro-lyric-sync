@@ -35,6 +35,7 @@ watch(
     if (!dlg) return
     if (isOpen && !dlg.open) {
       await store.loadRuntime()
+      if (!props.open || dlg.open) return
       pythonDraft.value = store.runtime?.pythonOverride ?? ''
       envDraft.value = store.runtime?.envOverride ?? ''
       pathError.value = ''
@@ -200,7 +201,7 @@ async function runFullDoctor() {
           <input
             v-model="pythonDraft"
             type="text"
-            placeholder="例如：D:\Everyric2-master\.venv\Scripts\python.exe"
+            placeholder="例如：C:\...\python.exe（留空将自动查找）"
             aria-label="自定义 Python 解释器路径"
             class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
           />
@@ -238,7 +239,7 @@ async function runFullDoctor() {
           <input
             v-model="envDraft"
             type="text"
-            placeholder="例如：D:\视频\pjsk-lyric-sync\.env"
+            placeholder="例如：选择本地 .env 配置文件（留空将自动查找）"
             aria-label="自定义 .env 配置文件路径"
             class="studio-input flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[12.5px]"
           />

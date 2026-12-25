@@ -20,6 +20,10 @@ let cleanupLightDismiss: (() => void) | null = null
 const scope = ref<'all' | 'fromActive' | 'selected'>('all')
 const deltaMs = ref(0)
 
+function adjustDelta(preset: number) {
+  deltaMs.value = (Number(deltaMs.value) || 0) + preset
+}
+
 watch(
   () => props.open,
   (isOpen) => {
@@ -172,7 +176,7 @@ function confirmApply() {
             :key="preset"
             type="button"
             class="btn-tactile btn-secondary-studio rounded-full px-3 py-0.5 text-[12px] tabular-nums cursor-pointer"
-            @click="deltaMs += preset"
+            @click="adjustDelta(preset)"
           >
             {{ preset > 0 ? `+${preset}` : preset }}ms
           </button>
@@ -196,7 +200,7 @@ function confirmApply() {
         </button>
         <button
           type="button"
-          :disabled="deltaMs === 0"
+          :disabled="!Number(deltaMs)"
           class="btn-tactile btn-primary-glass rounded-full px-5 py-1.5 text-[13px] font-semibold disabled:opacity-45 cursor-pointer"
           @click="confirmApply"
         >

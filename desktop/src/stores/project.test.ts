@@ -2,7 +2,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { ask } from '@tauri-apps/plugin-dialog'
-import { checkMediaStatusCommand, openProjectCommand, pickMediaFile, projectReuseError, saveProjectCommand, stopAlignCommand } from '../api/bridge'
+import { checkAppUpdate, relaunchApp, checkMediaStatusCommand, openProjectCommand, pickMediaFile, projectReuseError, saveProjectCommand, stopAlignCommand } from '../api/bridge'
 import { draftFor } from '../utils/drafts'
 import { changeRate, readPlayback } from '../utils/playback'
 import type { LyricProject } from '../types/project'
@@ -10,11 +10,12 @@ import { useProjectStore } from './project'
 
 vi.mock('../utils/drafts', () => ({ draftFor: vi.fn() }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: vi.fn() }))
-vi.mock('../api/bridge', () => ({ openProjectCommand: vi.fn(), saveProjectCommand: vi.fn(),
+vi.mock('../api/bridge', () => ({ checkAppUpdate: vi.fn(), relaunchApp: vi.fn(),
+  openProjectCommand: vi.fn(), saveProjectCommand: vi.fn(),
   pickMediaFile: vi.fn(), checkMediaStatusCommand: vi.fn(), projectReuseError: vi.fn(), stopAlignCommand: vi.fn() }))
 
 const path = 'song.lyric.json'
-const original = { paths: { media: '' }, tracks: '日', outcome: null } as LyricProject
+const original = { paths: { media: '' }, tracks: '日', formats: ['srt'], outdir: '', outcome: null } as LyricProject
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -143,4 +144,118 @@ it('bounds playback shortcuts and validates persisted settings', () => {
   expect(changeRate(1, -1)).toBe(0.75)
   vi.stubGlobal('localStorage', { getItem: () => '{"rate":99,"light":true}' })
   expect(readPlayback()).toEqual({ rate: 1, light: true })
+})
+
+it('removes an ignored draft and shows only the media filename', async () => {
+  vi.mocked(draftFor).mockResolvedValueOnce({
+    savedAt: 1, base: JSON.stringify(original),
+    project: { ...original, paths: { ...original.paths, media: 'C:\\Music\\song.wav' } },
+  })
+  vi.mocked(ask).mockResolvedValue(false)
+  const store = useProjectStore()
+  await store.openProjectFromPath(path)
+  expect(vi.mocked(ask).mock.calls[0][0]).toContain('「song.wav」')
+  expect(draftFor).toHaveBeenLastCalledWith(path, null)
+  expect(store.dirty).toBe(false)
+})
+
+it('keeps unchanged export settings clean', async () => {
+  const store = useProjectStore()
+  await store.openProjectFromPath(path)
+  store.updateExportSettings({ tracks: '日', formats: ['srt'], outdir: '' })
+  expect(store.dirty).toBe(false)
+})
+
+async function openRows() {
+  const store = useProjectStore()
+  const segments = [
+    { text: 'A', start: 0, end: 1, confidence: 1 },
+    { text: 'B', start: 1, end: 2, confidence: 0.1 },
+    { text: 'AB', start: 2, end: 3, confidence: 0.2 },
+  ]
+  vi.mocked(openProjectCommand).mockResolvedValueOnce({
+    path, mediaExists: false, reuseError: '',
+    project: {
+      ...original,
+      texts: { ja: segments.map(s => s.text), romaji: null, zh: null, en: null },
+      outcome: { segments, depth: 'fast', engine: '', alignment_text: '' },
+    },
+  })
+  store.wordMode = true
+  await store.openProjectFromPath(path)
+  return store
+}
+
+it('resets word mode and skips history for unchanged boundaries at zero', async () => {
+  const store = await openRows()
+  expect(store.wordMode).toBe(false)
+  store.nudgeActiveLine(-0.1, -0.1)
+  store.updateLineTimingStrict(0, 0, 1)
+  store.snapActiveBoundary('start')
+  expect(store.canUndo).toBe(false)
+  expect(store.dirty).toBe(false)
+})
+
+it('selects visible rows and leaves selection alone for empty results', async () => {
+  const store = await openRows()
+  store.lowConfidenceOnly = true
+  store.selectAllRows()
+  expect(store.selectedIndices).toEqual([1, 2])
+  store.searchQuery = 'a'
+  store.selectAllRows()
+  expect(store.selectedIndices).toEqual([2])
+  expect(store.activeIndex).toBe(2)
+  store.lowConfidenceOnly = false
+  store.selectAllRows()
+  expect(store.selectedIndices).toEqual([0, 2])
+  store.searchQuery = 'missing'
+  store.selectAllRows()
+  expect(store.selectedIndices).toEqual([0, 2])
+})
+
+it('deletes the discarded draft before installing an update', async () => {
+  const store = useProjectStore()
+  await store.openProjectFromPath(path)
+  store.updateExportSettings({ tracks: '日中' })
+  const download = vi.fn().mockResolvedValue(undefined)
+  const install = vi.fn().mockResolvedValue(undefined)
+  vi.mocked(checkAppUpdate).mockResolvedValue({
+    version: '2', download, install,
+  } as unknown as Awaited<ReturnType<typeof checkAppUpdate>>)
+  await store.checkForUpdates()
+  const installing = store.installAvailableUpdate()
+  store.resolveUnsaved('discard')
+  await installing
+  expect(download).toHaveBeenCalledOnce()
+  expect(install).toHaveBeenCalledOnce()
+  expect(draftFor).toHaveBeenLastCalledWith(path, null)
+  expect(relaunchApp).toHaveBeenCalledOnce()
+  expect(download.mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(draftFor).mock.invocationCallOrder.at(-1)!)
+  expect(vi.mocked(draftFor).mock.invocationCallOrder.at(-1)!)
+    .toBeLessThan(install.mock.invocationCallOrder[0])
+})
+
+it('restores dirty state and draft when update install fails', async () => {
+  const store = useProjectStore()
+  await store.openProjectFromPath(path)
+  store.updateExportSettings({ tracks: '日中' })
+  const download = vi.fn().mockImplementation(async () => {
+    store.availableUpdate = null
+  })
+  const install = vi.fn().mockRejectedValue(new Error('install failed'))
+  vi.mocked(checkAppUpdate).mockResolvedValue({
+    version: '2', download, install,
+  } as unknown as Awaited<ReturnType<typeof checkAppUpdate>>)
+  await store.checkForUpdates()
+  const installing = store.installAvailableUpdate()
+  store.resolveUnsaved('discard')
+  await installing
+  expect(download).toHaveBeenCalledOnce()
+  expect(install).toHaveBeenCalledOnce()
+  expect(store.dirty).toBe(true)
+  expect(draftFor).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({ project: expect.objectContaining({ tracks: '日中' }) }),
+  )
 })

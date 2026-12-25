@@ -42,6 +42,7 @@ const isDragOver = ref(false)
 
 const unsavedDialogRef = ref<HTMLDialogElement | null>(null)
 const trackDropDialogRef = ref<HTMLDialogElement | null>(null)
+let disposed = false
 let unlistenClose: (() => void) | undefined
 let closeAfterStop = false
 let closing = false
@@ -127,6 +128,17 @@ function isEditableTarget(el: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable
 }
 
+function formatSkipped(value: unknown): string {
+  const labels: Record<string, string> = {
+    qwen: '低置信行复核', qwen3: '低置信行复核', mms: '日文演唱校准',
+    melody: '音高分析', pitch: '音高分析', spectral_snap: '声谱吸附',
+  }
+  return (Array.isArray(value) ? value : [value]).map(item => {
+    const name = String(item).trim()
+    return labels[name.toLowerCase()] ?? name.replaceAll('_', ' ')
+  }).join('、')
+}
+
 function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || store.guarding || store.downloadingUpdate ||
       document.querySelector('dialog[open]')) return
@@ -181,13 +193,14 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
   if (e.code === 'Space') {
+    if (e.target instanceof HTMLElement && e.target.closest('button, a, summary, [role="button"]')) return
     e.preventDefault()
     if (store.isPlaying) store.stopAudio()
     else store.playActiveLine()
-  } else if (e.key === '[') {
+  } else if (!store.wordMode && e.key === '[') {
     e.preventDefault()
     store.snapActiveBoundary('start')
-  } else if (e.key === ']') {
+  } else if (!store.wordMode && e.key === ']') {
     e.preventDefault()
     store.snapActiveBoundary('end')
   } else if (e.key === 'Escape' && store.isPlaying) {
@@ -313,6 +326,7 @@ onMounted(async () => {
   } catch {
     store.setStatus('当前环境不支持窗口关闭保护，请手动保存工程', 'warning')
   }
+  if (disposed) return unlistenClose?.()
   void store.recoverUnnamed()
   window.addEventListener('pagehide', store.flushDraft)
   window.addEventListener('keydown', onKeyDown)
@@ -350,6 +364,7 @@ onMounted(async () => {
     // Browser preview fallback
   }
 
+  if (disposed) return unlistenAlign?.()
   try {
     unlistenDragDrop = await subscribeDragDrop((payload) => {
       if (payload.type === 'enter' || payload.type === 'over') {
@@ -367,9 +382,11 @@ onMounted(async () => {
   } catch {
     // Browser preview fallback
   }
+  if (disposed) unlistenDragDrop?.()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('pagehide', store.flushDraft)
   window.removeEventListener('keydown', onKeyDown)
   if (updateTimerId !== null) window.clearTimeout(updateTimerId)
@@ -414,7 +431,7 @@ onBeforeUnmount(() => {
       <div v-if="store.project.outcome?.routing?.cuda_fallback || store.project.outcome?.routing?.cuda_skipped"
         role="status" class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
         显存不足，{{ store.project.outcome.routing.cuda_fallback ? '已改用 CPU 快速对齐，跳过完整校准和音高分析' :
-          '保留原时间轴，跳过 ' + String(store.project.outcome.routing.cuda_skipped) }}。请重点检查起唱位置。
+          '保留原时间轴，跳过 ' + formatSkipped(store.project.outcome.routing.cuda_skipped) }}。请重点检查起唱位置。
       </div>
       <div v-if="store.reuseError && store.project.outcome" role="alert"
         class="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 text-sm">
@@ -598,7 +615,7 @@ onBeforeUnmount(() => {
             class="btn-tactile btn-primary-glass rounded-full px-4.5 py-1.5 text-[13px] font-semibold cursor-pointer"
             @click="store.resolveUnsaved('save')"
           >
-            保存并打开
+            保存并继续
           </button>
         </div>
       </div>

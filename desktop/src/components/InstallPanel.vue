@@ -107,7 +107,7 @@ async function stop() {
       <button class="preview-control shrink-0" @click="browse"><FolderOpen class="inline size-4" /> 选择目录</button>
       <span class="break-all">{{ directory ? directory + '\\Allegro-Managed-v1' : '请选择可信、可写的本地目录' }}</span>
     </div>
-    <p>模型来自 Hugging Face 与 GitHub，完成后校验 SHA-256。同一位置可续传。环境安装使用 uv、PyPI 和 PyTorch 官方源。</p>
+    <p>模型从官方源下载并自动校验完整性，中断后选同一目录可续传；运行环境将从官方源独立安装，不影响系统已有环境。</p>
     <p>成功后切换到所选资源，原环境与 .env 保留。只更新所选模型的路径，可在本地检测页恢复默认。</p>
   </fieldset>
   <footer class="px-6 py-4 border-t border-black/5 bg-white/60 text-[13px]">

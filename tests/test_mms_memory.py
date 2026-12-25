@@ -49,3 +49,24 @@ def test_time_dependent_normalization_keeps_original_encoder():
     encoder = model.wav2vec2.feature_extractor
     _limit_feature_memory(model, lambda: None)
     assert model.wav2vec2.feature_extractor is encoder
+
+
+def test_infer_releases_cuda_on_error(monkeypatch, tmp_path):
+    import sys
+    from unittest.mock import Mock
+
+    from allegro_lyric_sync import mms_karaoke as mms
+
+    model = Mock(side_effect=torch.cuda.OutOfMemoryError("oom"))
+    loader = Mock()
+    loader.from_pretrained.return_value.eval.return_value.cuda.return_value = model
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(Wav2Vec2ForCTC=loader))
+    monkeypatch.setattr(mms.subprocess, "check_output", lambda *a, **kw: bytes(16))
+    monkeypatch.setattr(mms, "_limit_feature_memory", lambda *_: None)
+    monkeypatch.setattr(torch, "tensor", lambda x, device: x)
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    cleanup = Mock()
+    monkeypatch.setattr(torch.cuda, "empty_cache", cleanup)
+    with pytest.raises(torch.cuda.OutOfMemoryError):
+        mms._infer(Mock(), tmp_path, "ffmpeg", lambda: None)
+    cleanup.assert_called_once_with()

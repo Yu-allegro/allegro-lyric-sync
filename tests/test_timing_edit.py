@@ -211,3 +211,38 @@ def test_timing_edit_imports_no_torch_or_tk():
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("move", [5.0, 0.05])
+def test_translate_pipeline_spans(move):
+    span = {"start": 1.2004, "end": 1.8004}
+    rows = [{"start": 1.0004, "end": 2.5008, "words": [span.copy()],
+             "pron_segs": {"kana": [span.copy()]}, "pron_segments": [span.copy()],
+             "notes": [span.copy()]}]
+    if move == 5:
+        row = shift_segments(rows, move)[0]
+    else:
+        row = nudge_segment(rows, 0, start_delta=move, end_delta=move)[0]
+    for track in (row["words"], row["pron_segs"]["kana"], row["pron_segments"], row["notes"]):
+        assert track[0]["start"] == pytest.approx(1.2 + move)
+        assert track[0]["end"] == pytest.approx(1.8 + move)
+
+
+def test_subset_shift_respects_fixed_neighbors():
+    rows = [{"start": i, "end": i + 1} for i in (0, 2, 5, 7, 10)]
+    left = shift_segments(rows, -5, start_index=1, end_index=3)
+    assert [r["start"] for r in left] == [0, 1, 4, 7, 10]
+    right = shift_segments(rows, 5, indices=[0, 3])
+    assert [r["end"] for r in right] == [2, 3, 6, 9, 11]
+
+
+def test_subset_shift_preserves_preexisting_overlap():
+    rows = [{"start": 0.0, "end": 5.0}, {"start": 1.0, "end": 2.0}]
+    shifted = shift_segments(rows, -0.5, indices=[1])
+    assert shifted[1]["start"] == 1.0 and shifted[1]["end"] == 2.0
+
+
+def test_shift_rounds_shared_four_decimal_endpoints_consistently():
+    rows = [{"start": 1.0006, "end": 2.0002}, {"start": 2.0002, "end": 3.0002}]
+    shifted = shift_segments(rows, 1.0)
+    assert shifted[0]["end"] == shifted[1]["start"] == 3.0

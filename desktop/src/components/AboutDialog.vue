@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { attachDialogLightDismiss } from '../utils/dialogFallback'
 import { invoke } from '@tauri-apps/api/core'
 import { AudioLines, BookOpen, ExternalLink, X } from 'lucide-vue-next'
 import { modelCredits } from '../modelCredits'
@@ -9,6 +10,12 @@ import dnd from '../../../allegro_lyric_sync/_vendor/tkinterdnd2/LICENSE?raw'
 import cmu from '../../../allegro_lyric_sync/text/data/cmudict/LICENSE?raw'
 
 const dialog = ref<HTMLDialogElement>()
+let cleanupLightDismiss: (() => void) | undefined
+onMounted(() => {
+  cleanupLightDismiss = attachDialogLightDismiss(dialog.value!)
+})
+onBeforeUnmount(() => cleanupLightDismiss?.())
+
 const error = ref('')
 const licenses = [
   { name: 'Allegro Lyric Sync', tag: 'Apache-2.0', text: apache },
@@ -35,7 +42,7 @@ async function visit(key: 'project' | 'everyric' | typeof modelCredits[number]['
 </script>
 
 <template>
-  <dialog ref="dialog" class="app-dialog credits" aria-labelledby="about-title">
+  <dialog ref="dialog" closedby="any" class="app-dialog credits" aria-labelledby="about-title">
     <header class="flex items-center justify-between border-b border-black/5 px-6 py-4">
       <h1 id="about-title" class="font-bold text-base">关于与许可</h1>
       <button autofocus aria-label="关闭" class="p-2 rounded-full hover:bg-white" @click="dialog?.close()">

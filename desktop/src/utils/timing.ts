@@ -96,11 +96,12 @@ export function syncSegmentSpans(
   oldEnd: number,
   newStart: number,
   newEnd: number,
+  translate?: boolean,
 ): void {
   const oldDur = oldEnd - oldStart
   const newDur = newEnd - newStart
   const delta = newStart - oldStart
-  const isPureTranslation = Math.abs(newDur - oldDur) < 1e-6 && Math.abs(delta) > 1e-9
+  const isPureTranslation = translate ?? (Math.abs(newDur - oldDur) <= 0.001 + 1e-6 && Math.abs(delta) > 1e-9)
 
   for (const spans of iterSpanLists(seg)) {
     for (const span of spans) {
@@ -227,7 +228,7 @@ export function nudgeSegment(
       newS = Math.max(lo, Math.min(newS, roundMs(hi - dur)))
     }
     const newE = roundMs(newS + dur)
-    syncSegmentSpans(seg, oldS, oldE, newS, newE)
+    syncSegmentSpans(seg, oldS, oldE, newS, newE, true)
     seg.start = newS
     seg.end = newE
     return result
@@ -285,17 +286,27 @@ export function shiftSegments(
     for (let i = lo; i < hi; i++) targets.push(i)
   }
 
-  if (delta < 0) {
-    for (const i of targets) delta = Math.max(delta, -result[i].start)
+  const targetSet = new Set(targets)
+  const lower = (i: number) => i > 0 && !targetSet.has(i - 1) ? result[i - 1].end : 0
+  const upper = (i: number) =>
+    i + 1 < result.length && !targetSet.has(i + 1) ? result[i + 1].start : Infinity
+  for (const i of targets) {
+    if (delta < 0) delta = Math.max(delta, Math.min(0, lower(i) - result[i].start))
+    else if (delta > 0) delta = Math.min(delta, Math.max(0, upper(i) - result[i].end))
   }
+  if (!delta) return result
   for (const i of targets) {
     const seg = result[i]
     const oldS = Number(seg.start)
     const oldE = Number(seg.end)
-    const dur = Math.max(0, roundMs(oldE - oldS))
-    const newS = Math.max(0, roundMs(oldS + delta))
-    const newE = roundMs(newS + dur)
-    syncSegmentSpans(seg, oldS, oldE, newS, newE)
+    // Round shared endpoints identically, then respect sub-millisecond outer boundaries.
+    const floor = lower(i)
+    const ceil = upper(i)
+    let newS = Math.max(0, roundMs(oldS + delta))
+    let newE = Math.max(newS, roundMs(oldE + delta))
+    if (oldS >= floor) newS = Math.max(newS, floor)
+    if (oldE <= ceil) newE = Math.max(newS, Math.min(newE, ceil))
+    syncSegmentSpans(seg, oldS, oldE, newS, newE, true)
     seg.start = newS
     seg.end = newE
   }

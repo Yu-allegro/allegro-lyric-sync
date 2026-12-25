@@ -12,7 +12,7 @@ mod render;
 mod transaction;
 mod validation;
 use validation::RULES;
-pub use validation::{decode_project_str, validate_project};
+pub use validation::{decode_project_str, validate_align_options, validate_project};
 use render::{single_line, CONTRACT};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

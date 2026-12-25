@@ -78,7 +78,7 @@ def default_qwen_model_dir() -> Path:
 
 
 def _has_model_files(path: Path) -> bool:
-    return path.is_dir() and (path / "config.json").is_file()
+    return (path / "config.json").is_file() and any(path.glob("*.safetensors"))
 
 
 def find_qwen_model_path() -> Path | None:
@@ -86,8 +86,7 @@ def find_qwen_model_path() -> Path | None:
     override = os.environ.get("ALLEGRO_QWEN_ALIGNER_DIR")
     if override:
         candidate = Path(override).expanduser()
-        if _has_model_files(candidate):
-            return candidate
+        return candidate if _has_model_files(candidate) else None
 
     local_default = default_qwen_model_dir()
     # The desktop runtime is bundled separately from the user's model directory.
@@ -100,7 +99,7 @@ def find_qwen_model_path() -> Path | None:
         return local_default
 
     cached = find_cached_file(QWEN_ALIGNER_MODEL_ID, "config.json")
-    if cached is not None and cached.parent.is_dir():
+    if cached is not None and _has_model_files(cached.parent):
         return cached.parent
     return None
 
@@ -273,8 +272,8 @@ def map_aligned_items_to_lines(
     item_idx = 0
     n_items = len(repaired)
 
-    for line_text in line_texts:
-        target = _normalize_match_text(line_text)
+    targets = [_normalize_match_text(text) for text in line_texts]
+    for line_idx, target in enumerate(targets):
         if not target:
             mapped.append(None)
             continue
@@ -326,9 +325,13 @@ def map_aligned_items_to_lines(
             mapped.append(line_words)
         else:
             mapped.append(None)
-            # Advance past unconsumed items if we failed mid-line so subsequent lines can recover
-            if matched_pos == 0:
-                continue
+            next_target = next((t for t in targets[line_idx + 1:] if t), None)
+            if next_target:
+                for j in range(item_idx, min(n_items, item_idx + 64)):
+                    token = item_norms[j]
+                    if token and (next_target.startswith(token) or token.startswith(next_target)):
+                        item_idx = j
+                        break
 
     return mapped
 
@@ -476,7 +479,8 @@ def rescue_low_confidence_lines(
                 line_texts, items, win_start, win_end, min_token_sec=cfg.min_token_sec
             )
 
-            for idx, words in zip(run, mapped, strict=False):
+            candidates = {}
+            for idx, words in zip(run, mapped, strict=True):
                 if not words:
                     continue
                 new_start = float(words[0]["start"])
@@ -488,15 +492,25 @@ def rescue_low_confidence_lines(
                 ):
                     continue
 
-                floor_t = float(segments[idx - 1]["end"]) if idx > 0 else 0.0
+                floor_t = candidates[idx - 1][1] if idx - 1 in candidates else (
+                    float(segments[idx - 1]["end"]) if idx > 0 else 0.0
+                )
+                if new_start < floor_t - 0.02:
+                    continue
+                new_start = max(floor_t, new_start)
+                if new_end - new_start >= cfg.min_token_sec:
+                    candidates[idx] = (new_start, new_end, words)
+
+            # Commit backwards so a rejected successor keeps its original boundary.
+            for idx in reversed(candidates):
+                new_start, new_end, words = candidates[idx]
                 ceil_t = (
                     float(segments[idx + 1]["start"])
                     if idx + 1 < len(segments)
                     else audio_duration
                 )
-                if new_start < floor_t - 0.02 or new_end > ceil_t + 0.02:
+                if new_end > ceil_t + 0.02:
                     continue
-                new_start = max(floor_t, new_start)
                 new_end = min(ceil_t, new_end)
                 if new_end - new_start < cfg.min_token_sec:
                     continue

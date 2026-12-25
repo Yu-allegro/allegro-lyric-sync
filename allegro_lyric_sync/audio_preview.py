@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -135,6 +136,8 @@ def prepare_preview_audio(
 
     cached = preview_cache_wav_path(source, cache_dir=cache_dir)
     if cached.is_file() and cached.stat().st_size > 44 and _is_pcm16_wav(cached):
+        with suppress(OSError):
+            os.utime(cached, None)
         return compute_waveform_peaks(cached, bin_sec=bin_sec)
 
     ffmpeg = _find_ffmpeg()
@@ -173,7 +176,11 @@ def prepare_preview_audio(
         )
         if proc.returncode != 0:
             raise RuntimeError(f"抽取预览音频失败: {(proc.stderr or '').strip()[:300]}")
-        tmp_path.replace(cached)
+        try:
+            tmp_path.replace(cached)
+        except PermissionError:
+            if not (cached.is_file() and cached.stat().st_size > 44 and _is_pcm16_wav(cached)):
+                raise
     finally:
         tmp_path.unlink(missing_ok=True)
     return compute_waveform_peaks(cached, bin_sec=bin_sec)

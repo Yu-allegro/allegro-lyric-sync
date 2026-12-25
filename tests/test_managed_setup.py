@@ -199,6 +199,8 @@ def test_convert_owsm_bf16_keeps_fp32_on_failure(tmp_path, monkeypatch):
 
     def fail_run(*args):
         part.write_bytes(b"broken")
+        bf16.write_bytes(b"partial")
+        bf16.with_suffix(".json").write_text("{}")
         raise RuntimeError("boom")
 
     monkeypatch.setattr(managed_setup, "run", fail_run)
@@ -206,6 +208,7 @@ def test_convert_owsm_bf16_keeps_fp32_on_failure(tmp_path, monkeypatch):
     assert fp32.read_bytes() == b"fp32-data"
     assert not part.exists()
     assert not bf16.exists()
+    assert not bf16.with_suffix(".json").exists()
 
 
 def test_bad_bf16_preserves_original_if_conversion_fails(tmp_path, monkeypatch):
@@ -255,3 +258,29 @@ def test_failed_model_install_preserves_worker(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="offline"):
         managed_setup.main([str(tmp_path), "cuda", "owsm"])
     assert worker.read_bytes() == b"old"
+
+
+def test_managed_qwen_replaces_verified_atomically(tmp_path, monkeypatch):
+    import subprocess
+
+    runtime = tmp_path / "runtime-cuda"
+    python = runtime / "main/Scripts/python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    (tmp_path / "uv.exe").touch()
+    marker = runtime / ".verified"
+    marker.write_text('{"script":"original","qwen":false}')
+    monkeypatch.setattr(sys, "executable", str(python))
+    run = Mock(side_effect=[subprocess.CalledProcessError(1, "import"), None, None])
+    monkeypatch.setattr(managed_setup, "run", run)
+    replace = Path.replace
+    writes = []
+
+    def record(src, dest):
+        writes.append((src, dest, managed_setup._read_marker(dest)["qwen"]))
+        return replace(src, dest)
+
+    monkeypatch.setattr(Path, "replace", record)
+    managed_setup.ensure_managed_qwen(tmp_path)
+    assert writes == [(runtime / ".verified.part", marker, False)]
+    assert managed_setup._read_marker(marker) == {"script": "original", "qwen": True}

@@ -22,7 +22,7 @@ export function attachDialogLightDismiss(dialog: HTMLDialogElement): () => void 
     pressedOutside = dialog.open && isOutside(e)
   }
   const onUp = (e: PointerEvent) => {
-    if (pressedOutside && dialog.open && isOutside(e)) {
+    if (pressedOutside && dialog.open && dialog.getAttribute('closedby') !== 'none' && isOutside(e)) {
       dialog.close('')
     }
     pressedOutside = false

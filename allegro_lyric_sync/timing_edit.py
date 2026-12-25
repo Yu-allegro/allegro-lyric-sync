@@ -74,9 +74,10 @@ def parse_ts(text: str) -> float:
 
 def _iter_span_lists(seg: dict[str, Any]) -> list[list[dict[str, Any]]]:
     lists: list[list[dict[str, Any]]] = []
-    words = seg.get("words")
-    if isinstance(words, list):
-        lists.append(words)
+    for key in ("words", "pron_segments", "notes"):
+        spans = seg.get(key)
+        if isinstance(spans, list):
+            lists.append(spans)
     pron_segs = seg.get("pron_segs")
     if isinstance(pron_segs, dict):
         for spans in pron_segs.values():
@@ -91,12 +92,14 @@ def _sync_segment_spans(
     old_end: float,
     new_start: float,
     new_end: float,
+    translate: bool | None = None,
 ) -> None:
     """Keep word/syllable span timings consistent with updated segment bounds."""
     old_dur = old_end - old_start
     new_dur = new_end - new_start
     delta = new_start - old_start
-    is_pure_translation = abs(new_dur - old_dur) < 1e-6 and abs(delta) > 1e-9
+    if translate is None:
+        translate = abs(new_dur - old_dur) <= 0.001 + 1e-6 and abs(delta) > 1e-9
 
     for spans in _iter_span_lists(seg):
         for span in spans:
@@ -108,7 +111,7 @@ def _sync_segment_spans(
                 continue
             if not (math.isfinite(s) and math.isfinite(e)):
                 continue
-            if is_pure_translation:
+            if translate:
                 ns = float(s) + delta
                 ne = float(e) + delta
             else:
@@ -215,7 +218,7 @@ def nudge_segment(
         if math.isfinite(hi) and hi >= lo + dur - 1e-6:
             new_s = max(lo, min(new_s, round(hi - dur, 3)))
         new_e = round(new_s + dur, 3)
-        _sync_segment_spans(seg, old_s, old_e, new_s, new_e)
+        _sync_segment_spans(seg, old_s, old_e, new_s, new_e, translate=True)
         seg["start"] = new_s
         seg["end"] = new_e
         return result
@@ -266,16 +269,33 @@ def shift_segments(
         lo = max(0, start_index)
         hi = min(len(result), len(result) if end_index is None else end_index)
         targets = list(range(lo, hi))
-    if targets and delta < 0:
-        delta = max(delta, -min(float(result[i]["start"]) for i in targets))
+    selected = set(targets)
+    for i in targets:
+        if delta < 0:
+            floor = float(result[i - 1]["end"]) if i and i - 1 not in selected else 0.0
+            delta = max(delta, min(0.0, floor - float(result[i]["start"])))
+        elif delta > 0 and i + 1 < len(result) and i + 1 not in selected:
+            gap = float(result[i + 1]["start"]) - float(result[i]["end"])
+            delta = min(delta, max(0.0, gap))
+    if not delta:
+        return result
     for i in targets:
         seg = result[i]
         old_s = float(seg["start"])
         old_e = float(seg["end"])
-        dur = max(0.0, round(old_e - old_s, 3))
         new_s = max(0.0, round(old_s + delta, 3))
-        new_e = round(new_s + dur, 3)
-        _sync_segment_spans(seg, old_s, old_e, new_s, new_e)
+        new_e = max(new_s, round(old_e + delta, 3))
+        # Rounding to milliseconds can cross a fixed four-decimal boundary.
+        if i and i - 1 not in selected:
+            floor = float(result[i - 1]["end"])
+            if old_s >= floor:
+                new_s = max(new_s, floor)
+        if i + 1 < len(result) and i + 1 not in selected:
+            ceil = float(result[i + 1]["start"])
+            if old_e <= ceil:
+                new_e = min(new_e, ceil)
+        new_e = max(new_s, new_e)
+        _sync_segment_spans(seg, old_s, old_e, new_s, new_e, translate=True)
         seg["start"] = new_s
         seg["end"] = new_e
     return result

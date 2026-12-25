@@ -303,3 +303,12 @@ def test_mms_opt_out_from_file(monkeypatch, tmp_path, depth, expected):
     else:
         deep.assert_not_called()
         preview.align.assert_called_once()
+
+
+def test_select_starts_respects_previous_selection(monkeypatch):
+    monkeypatch.setattr("allegro_lyric_sync.mms_karaoke.score",
+                        lambda x, t, v: 5 if v in (1200, 1000) else 0)
+    x = np.zeros((200, 1))
+    assert select_starts(x, [[1], [2]], [0, 2000], [1200, 1000], [1200, 1000]) == [1200, 2000]
+    with np.errstate(divide="raise"):
+        select_starts(x, [[1], [2]], [0, 0], [900, 0], [900, 0])

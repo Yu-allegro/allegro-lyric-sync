@@ -15,6 +15,22 @@ pub(super) struct Rules {
     single_line: Vec<String>,
 }
 
+pub fn validate_align_options(depth: &str, formats: &[String]) -> Result<(), String> {
+    if !RULES.depths.iter().any(|d| d == depth) {
+        return Err("对齐深度无效".into());
+    }
+    let mut seen = HashSet::new();
+    for format in formats {
+        if !valid_format(format) {
+            return Err("输出格式无效".into());
+        }
+        if !seen.insert(format) {
+            return Err("输出格式重复".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) static RULES: LazyLock<Rules> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../../allegro_lyric_sync/project_contract.json"
@@ -61,16 +77,7 @@ pub fn validate_project(project: &LyricProject) -> Result<(), String> {
     if !project.aligned_media.is_object() {
         return Err("时间轴来源无效".into());
     }
-    if !RULES.depths.contains(&project.depth) {
-        return Err("对齐深度无效".to_string());
-    }
-    if project.formats.iter().any(|f| !valid_format(f)) {
-        return Err("输出格式无效".to_string());
-    }
-    let uniq: HashSet<&str> = project.formats.iter().map(String::as_str).collect();
-    if uniq.len() != project.formats.len() {
-        return Err("输出格式重复".to_string());
-    }
+    validate_align_options(&project.depth, &project.formats)?;
     parse_tracks(&project.tracks)?;
 
     if let Some(outcome) = &project.outcome {

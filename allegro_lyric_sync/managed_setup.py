@@ -151,6 +151,9 @@ def convert_owsm_bf16(python, fp32_path):
     except Exception as exc:
         part.unlink(missing_ok=True)
         staged.unlink(missing_ok=True)
+        if fp32_path.is_file():
+            bf16.unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
         emit(f"OWSM bf16 转换失败，保留原权重：{exc}")
         return False
 
@@ -189,6 +192,12 @@ def run(*args):
 
 def _clear_cache(root):
     shutil.rmtree(root / "cache", ignore_errors=True)
+
+
+def _write_marker(marker, data):
+    staged = marker.with_name(marker.name + ".part")
+    staged.write_text(json.dumps(data), encoding="utf8")
+    staged.replace(marker)
 
 
 def _read_marker(marker):
@@ -236,6 +245,10 @@ def ensure_managed_qwen(root):
     run(uv, "pip", "install", "--python", python, "--index-url", "https://pypi.org/simple", *QWEN)
     _clear_cache(root)
     run(python, "-I", "-c", "import qwen_asr")
+    marker = python.parents[2] / ".verified"
+    data = _read_marker(marker)
+    if data is not None:
+        _write_marker(marker, {**data, "qwen": True})
 
 
 def install_runtime(root, profile, include_qwen=False):
@@ -282,10 +295,7 @@ def install_runtime(root, profile, include_qwen=False):
             shutil.copyfile(binary, staged)
         staged.replace(ffmpeg)
     run(ffmpeg, "-version")
-    marker.write_text(
-        json.dumps({"script": digest(Path(__file__)), "qwen": saved_qwen}),
-        encoding="utf8",
-    )
+    _write_marker(marker, {"script": digest(Path(__file__)), "qwen": saved_qwen})
 
 
 def main(args):

@@ -64,14 +64,14 @@ def score(x, ids, t):
 def select_starts(x, tokens, starts, anchors, constrained):
     lengths = np.array(list(map(len, tokens)))
     speed_limit = (
-        1.5 * np.percentile(lengths[:-1] * 1000 / np.diff(starts), 95)
+        1.5 * np.percentile(lengths[:-1] * 1000 / np.maximum(np.diff(starts), 1), 95)
         if len(starts) > 1
         else np.inf
     )
     selected = []
     for i, (m, a, r, t) in enumerate(zip(starts, anchors, constrained, tokens, strict=True)):
         end = starts[i + 1] if i + 1 < len(starts) else len(x) * 20
-        prev = starts[i - 1] if i else -1
+        prev = selected[-1] if i else -1
         acoustic = combined = m
         reason = "agree"
         scores = [None] * 3
@@ -85,7 +85,9 @@ def select_starts(x, tokens, starts, anchors, constrained):
             combined = acoustic
             reason = "match" if combined != m else "keep"
             if (
-                len(t) * 1000 / (end - combined) > speed_limit
+                end > combined
+                and end > a
+                and len(t) * 1000 / (end - combined) > speed_limit
                 and prev < a < combined
                 and len(t) * 1000 / (end - a) <= speed_limit
             ):
@@ -375,16 +377,21 @@ def _infer(vocals, directory, ffmpeg, check):
         )
     audio = np.frombuffer(raw, np.float32)
     check()
-    model = (
-        Wav2Vec2ForCTC.from_pretrained(directory, local_files_only=True, use_safetensors=True)
-        .eval()
-        .cuda()
-    )
-    _limit_feature_memory(model, check)
-    with torch.inference_mode():
-        x = torch.tensor((audio - audio.mean()) / np.sqrt(audio.var() + 1e-7), device="cuda")
-        logits = model(x[None]).logits.log_softmax(-1).cpu()
-    del model, x
+    model = x = None
+    try:
+        model = (
+            Wav2Vec2ForCTC.from_pretrained(directory, local_files_only=True, use_safetensors=True)
+            .eval()
+            .cuda()
+        )
+        _limit_feature_memory(model, check)
+        with torch.inference_mode():
+            x = torch.tensor((audio - audio.mean()) / np.sqrt(audio.var() + 1e-7), device="cuda")
+            logits = model(x[None]).logits.log_softmax(-1).cpu()
+    finally:
+        del model, x
+        if torch.cuda.is_initialized():
+            torch.cuda.empty_cache()
     check()
     return logits, len(audio) / 16000
 
@@ -421,11 +428,12 @@ def refine(segments, vocals, anchors, directory, ffmpeg, check):
     for i, start, row in zip(indices, chosen, tokens, strict=True):
         row_spans = spans[offset : offset + len(row)]
         offset += len(row)
-        if i + 1 < len(segments) and i + 1 not in aligned and start >= timeline[i + 1]:
-            # A late match beyond a fixed row cannot be used on this line.
-            continue
         if i and line_spans[i - 1] is None:
             start = max(start, segments[i - 1]["end"] * 1000)
+        if start >= duration * 1000 or (
+            i + 1 < len(segments) and i + 1 not in aligned and start >= timeline[i + 1]
+        ):
+            continue
         timeline[i] = start
         line_spans[i] = row_spans
     return retime(segments, timeline, duration, line_spans)

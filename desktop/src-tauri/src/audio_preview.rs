@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
@@ -39,11 +40,18 @@ fn read_ffmpeg_from_env_file(env_file: &Path) -> Option<String> {
 }
 
 pub fn find_ffmpeg() -> String {
+    find_ffmpeg_with_env(None)
+}
+
+pub fn find_ffmpeg_with_env(env_file: Option<&Path>) -> String {
     if let Ok(val) = std::env::var("EVERYRIC_AUDIO_FFMPEG_PATH") {
         let trimmed = val.trim();
         if !trimmed.is_empty() && Path::new(trimmed).is_file() {
             return trimmed.to_string();
         }
+    }
+    if let Some(found) = env_file.and_then(read_ffmpeg_from_env_file) {
+        return found;
     }
     if let Ok(env_override) = std::env::var("ALLEGRO_SYNC_ENV") {
         if let Some(found) = read_ffmpeg_from_env_file(Path::new(env_override.trim())) {
@@ -57,7 +65,7 @@ pub fn find_ffmpeg() -> String {
             }
         }
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, debug_assertions))]
     if let Some(found) = read_ffmpeg_from_env_file(Path::new(r"D:\视频\pjsk-lyric-sync\.env")) {
         return found;
     }
@@ -65,10 +73,7 @@ pub fn find_ffmpeg() -> String {
 }
 
 fn is_pcm16_wav(path: &Path) -> bool {
-    let Ok(data) = fs::read(path) else {
-        return false;
-    };
-    parse_pcm16_wav_info(&data).is_some()
+    fs::File::open(path).ok().and_then(read_pcm16_header).is_some()
 }
 
 struct WavInfo {
@@ -79,7 +84,15 @@ struct WavInfo {
 }
 
 fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
-    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+    read_pcm16_header(Cursor::new(bytes))
+}
+
+fn read_pcm16_header(mut reader: impl Read + Seek) -> Option<WavInfo> {
+    let len = usize::try_from(reader.seek(SeekFrom::End(0)).ok()?).ok()?;
+    reader.seek(SeekFrom::Start(0)).ok()?;
+    let mut header = [0; 12];
+    reader.read_exact(&mut header).ok()?;
+    if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
         return None;
     }
     let mut pos = 12;
@@ -89,14 +102,20 @@ fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
     let mut bits_per_sample: Option<u16> = None;
     let mut data_chunk: Option<(usize, usize)> = None;
 
-    while pos + 8 <= bytes.len() {
-        let chunk_id = &bytes[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().ok()?) as usize;
+    while len.saturating_sub(pos) >= 8 {
+        reader.seek(SeekFrom::Start(pos as u64)).ok()?;
+        let mut chunk = [0; 8];
+        reader.read_exact(&mut chunk).ok()?;
+        let chunk_id = &chunk[..4];
+        let chunk_size = u32::from_le_bytes(chunk[4..].try_into().ok()?) as usize;
         let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(chunk_size).min(bytes.len());
-
-        if chunk_id == b"fmt " && payload_end - payload_start >= 16 {
-            let fmt = &bytes[payload_start..payload_end];
+        let payload_end = payload_start.checked_add(chunk_size)?;
+        if payload_end > len {
+            return None;
+        }
+        if chunk_id == b"fmt " && chunk_size >= 16 {
+            let mut fmt = [0; 16];
+            reader.read_exact(&mut fmt).ok()?;
             audio_format = Some(u16::from_le_bytes([fmt[0], fmt[1]]));
             channels = Some(u16::from_le_bytes([fmt[2], fmt[3]]));
             sample_rate = Some(u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]));
@@ -105,8 +124,7 @@ fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
             data_chunk = Some((payload_start, payload_end - payload_start));
         }
         // Chunks are word-aligned
-        let padded = chunk_size + (chunk_size & 1);
-        pos = payload_start.saturating_add(padded);
+        pos = payload_end.checked_add(chunk_size & 1)?;
     }
 
     if audio_format != Some(1) || bits_per_sample != Some(16) {
@@ -127,7 +145,8 @@ fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
 }
 
 fn preview_cache_wav_path(source: &Path, cache_dir: &Path) -> PathBuf {
-    let norm = source.to_string_lossy().to_lowercase();
+    let normalized = source.to_string_lossy().replace('\\', "/");
+    let norm = normalized.to_lowercase();
     let (size, mtime_ns) = match fs::metadata(source) {
         Ok(m) => {
             let mt = m
@@ -143,16 +162,21 @@ fn preview_cache_wav_path(source: &Path, cache_dir: &Path) -> PathBuf {
     let mut hasher = Sha256::new();
     hasher.update(format!("{norm}|{size}|{mtime_ns}").as_bytes());
     let hex: String = hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let stem = source
+    let stem = Path::new(&normalized)
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("audio");
-    let safe_stem: String = stem
+    let mut safe_stem: String = stem
         .chars()
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
         .take(40)
         .collect();
+    let base = safe_stem.split('.').next().unwrap().trim_end().to_ascii_uppercase();
+    if matches!(base.as_bytes(), b"CON" | b"PRN" | b"AUX" | b"NUL"
+        | [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']) {
+        safe_stem.insert(0, '_');
+    }
     cache_dir.join("audio-preview").join(format!("{safe_stem}.{hex}.wav"))
 }
 
@@ -313,6 +337,43 @@ fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<Wavef
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_header_rejects_corrupt_or_truncated_wav() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("test.wav");
+        let wav = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0@";
+        fs::write(&path, wav).unwrap();
+        assert!(is_pcm16_wav(&path));
+        fs::write(&path, &wav[..45]).unwrap();
+        assert!(!is_pcm16_wav(&path));
+        let mut corrupt = *wav;
+        corrupt[34] = 8;
+        fs::write(&path, corrupt).unwrap();
+        assert!(!is_pcm16_wav(&path));
+    }
+
+    #[test]
+    fn custom_env_selects_ffmpeg() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = tmp.path().join("custom.env");
+        let exe = tmp.path().join("custom ffmpeg.exe");
+        fs::write(&exe, "").unwrap();
+        fs::write(&env, format!("EVERYRIC_AUDIO_FFMPEG_PATH=\"{}\"", exe.display())).unwrap();
+        assert_eq!(find_ffmpeg_with_env(Some(&env)), exe.to_string_lossy());
+    }
+
+    #[test]
+    fn cache_escapes_device_stems() {
+        for name in ["AUX", "con", "COM1", "lpt9"] {
+            let path = preview_cache_wav_path(Path::new(&format!("{name}.mp3")), Path::new("."));
+            assert!(path.file_name().unwrap().to_str().unwrap().starts_with('_'));
+        }
+        assert_eq!(
+            preview_cache_wav_path(Path::new(r"dir\song.mp3"), Path::new(".")),
+            preview_cache_wav_path(Path::new("dir/song.mp3"), Path::new("."))
+        );
+    }
 
     #[test]
     fn preview_transcodes_mkv_and_reuses_cached_wav() {

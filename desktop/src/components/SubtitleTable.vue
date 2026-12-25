@@ -17,25 +17,6 @@ const activeTracks = computed(() => {
   }
 })
 
-const filteredIndices = computed(() => {
-  const q = store.searchQuery.trim().toLowerCase()
-  const out: number[] = []
-  for (let i = 0; i < store.segments.length; i++) {
-    if (store.lowConfidenceOnly && !store.isLowConfidence(i)) continue
-    if (q) {
-      const ja = (store.segments[i].text || '').toLowerCase()
-      const ro = store.effectiveRomaji(i).toLowerCase()
-      const zh = store.effectiveZh(i).toLowerCase()
-      const en = store.effectiveEn(i).toLowerCase()
-      if (!ja.includes(q) && !ro.includes(q) && !zh.includes(q) && !en.includes(q)) {
-        continue
-      }
-    }
-    out.push(i)
-  }
-  return out
-})
-
 const selectedSet = computed(() => new Set(store.selectedIndices))
 
 function onRowClick(idx: number, e: MouseEvent) {
@@ -155,7 +136,7 @@ watch(
         </thead>
         <tbody class="divide-y divide-[var(--border)] text-[13px]">
           <tr
-            v-for="idx in filteredIndices"
+            v-for="idx in store.filteredIndices"
             :key="idx"
             :data-row-index="idx"
             class="transition-colors duration-100 cursor-pointer"
@@ -207,7 +188,7 @@ watch(
             </td>
           </tr>
 
-          <tr v-if="filteredIndices.length === 0">
+          <tr v-if="store.filteredIndices.length === 0">
             <td colspan="6" class="px-4 py-10 text-center text-[13px] text-[var(--fg-muted)]">
               没有符合当前筛选条件的歌词行。
             </td>
