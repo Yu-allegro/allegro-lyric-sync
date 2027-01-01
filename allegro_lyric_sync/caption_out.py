@@ -282,6 +282,20 @@ def to_ass(blocks: list[CaptionBlock], want: Iterable[str], font: str = _DEFAULT
     return "\n".join(lines) + "\n"
 
 
+def _matching_romaji(seg: dict[str, Any], val: str) -> list[dict[str, Any]]:
+    pron_segs = seg.get("pron_segs") if isinstance(seg.get("pron_segs"), dict) else {}
+    r_spans = pron_segs.get("romaji") if isinstance(pron_segs.get("romaji"), list) else []
+    joined = "".join(
+        str(s.get("text") if s.get("text") is not None else s.get("word") or "")
+        for s in r_spans
+        if isinstance(s, dict)
+    )
+    same_romaji = bool(r_spans) and (
+        re.sub(r"\s+", "", joined).lower() == re.sub(r"\s+", "", val).lower()
+    )
+    return r_spans if same_romaji else []
+
+
 def to_karaoke_ass(
     blocks: list[CaptionBlock],
     want: Iterable[str],
@@ -306,17 +320,8 @@ def to_karaoke_ass(
                 kf = _format_kf_spans(words, b.start, b.end) if words else ""
                 track_texts.append(kf or f"{{\\kf{line_dur_cs}}}{_ass_escape(val)}")
             elif key == "romaji":
-                pron_segs = seg.get("pron_segs") if isinstance(seg.get("pron_segs"), dict) else {}
-                r_spans = pron_segs.get("romaji") if isinstance(pron_segs.get("romaji"), list) else []
-                joined = "".join(
-                    str(s.get("text") if s.get("text") is not None else s.get("word") or "")
-                    for s in r_spans
-                    if isinstance(s, dict)
-                )
-                same_romaji = bool(r_spans) and (
-                    re.sub(r"\s+", "", joined).lower() == re.sub(r"\s+", "", val).lower()
-                )
-                if same_romaji:
+                r_spans = _matching_romaji(seg, val)
+                if r_spans:
                     kf = _format_kf_spans(r_spans, b.start, b.end)
                     track_texts.append(kf or f"{{\\k0}}{_ass_escape(val)}")
                 else:
@@ -341,6 +346,55 @@ def to_lrc(blocks: list[CaptionBlock], want: Iterable[str]) -> str:
             continue
         out.append(f"{lrc_ts(b.start)}{' / '.join(body)}")
     return "\n".join(out) + ("\n" if out else "")
+
+
+def elrc_ts(t: float) -> str:
+    return f"<{lrc_ts(t)[1:-1]}>"
+
+
+def _format_elrc_spans(spans: list[dict[str, Any]], line_start: float, line_end: float) -> str:
+    cursor = round(max(0.0, line_start) * 100)
+    limit = max(cursor, round(line_end * 100))
+    parts = []
+    last_start = cursor
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        token = _single_line(span.get("word") or span.get("text") or "")
+        if not token:
+            continue
+        raw_start = float(span.get("start", line_start))
+        raw_end = float(span.get("end", raw_start))
+        start = min(limit, max(cursor, round(raw_start * 100)))
+        end = min(limit, max(start, round(raw_end * 100)))
+        # A contiguous start also closes the preceding token.
+        if parts and start > cursor:
+            parts.append(elrc_ts(cursor / 100))
+        parts.extend((elrc_ts(start / 100), token))
+        last_start, cursor = start, end
+    if cursor > last_start:
+        parts.append(elrc_ts(cursor / 100))
+    return "".join(parts)
+
+
+def to_enhanced_lrc(blocks: list[CaptionBlock], want: Iterable[str], outcome: Any = None) -> str:
+    want = list(want)
+    segments = _extract_segments(outcome)
+    lines = []
+    for i, b in enumerate(blocks):
+        seg = segments[i] if i < len(segments) and isinstance(segments[i], dict) else {}
+        prefix = lrc_ts(b.start)
+        for key in want:
+            val = {"ja": b.ja, "romaji": b.romaji, "zh": b.zh, "en": b.en}.get(key, "")
+            if not val:
+                continue
+            timed = ""
+            if key == "ja" and isinstance(seg.get("words"), list):
+                timed = _format_elrc_spans(seg["words"], b.start, b.end)
+            elif key == "romaji":
+                timed = _format_elrc_spans(_matching_romaji(seg, val), b.start, b.end)
+            lines.append(prefix + (timed or _single_line(val)))
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def to_json(blocks: list[CaptionBlock], outcome: Any = None) -> str:
@@ -368,7 +422,10 @@ def to_json(blocks: list[CaptionBlock], outcome: Any = None) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
-_RENDERERS = {"srt": to_srt, "ass": to_ass, "kass": to_karaoke_ass, "lrc": to_lrc, "json": to_json}
+_RENDERERS = {
+    "srt": to_srt, "ass": to_ass, "kass": to_karaoke_ass,
+    "lrc": to_lrc, "elrc": to_enhanced_lrc, "json": to_json,
+}
 FORMATS = {key: (_RENDERERS[key], ext) for key, ext in _CONTRACT["extensions"].items()}
 DEFAULT_TRACKS = tuple(_CONTRACT["tracks"])
 TRACK_ALIASES = _CONTRACT["aliases"]

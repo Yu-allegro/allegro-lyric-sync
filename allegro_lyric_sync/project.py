@@ -247,7 +247,7 @@ def export_blocks(blocks, tracks, formats, targets, outcome, cancel_check=None) 
             if fmt == 'json':
                 content = (json.dumps(outcome, ensure_ascii=False, indent=1)
                            if isinstance(outcome, dict) else fn(blocks, outcome))
-            elif fmt == 'kass':
+            elif fmt in ('kass', 'elrc'):
                 segments = outcome.get('segments') if isinstance(outcome, dict) else outcome
                 content = fn(blocks, tracks, segments)
             else:

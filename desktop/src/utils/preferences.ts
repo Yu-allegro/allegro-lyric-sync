@@ -58,7 +58,7 @@ export function loadAlignPrefs(): AlignPreferences {
         : DEFAULT_ALIGN_PREFS.depth
     const validFormats = Array.isArray(parsed.formats)
       ? parsed.formats.filter((f): f is ExportFormatKey =>
-          f === 'srt' || f === 'ass' || f === 'kass' || f === 'lrc' || f === 'json',
+          f === 'srt' || f === 'ass' || f === 'kass' || f === 'lrc' || f === 'elrc' || f === 'json',
         )
       : []
     return {

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from allegro_lyric_sync.caption_out import CaptionBlock, to_enhanced_lrc
 from allegro_lyric_sync.project import export_project, load_project, save_project
 
 FIXTURES = Path(__file__).parent / "fixtures" / "export"
@@ -14,6 +15,51 @@ SAMPLE = FIXTURES / "sample.lyric.json"
 
 
 class ExportContract(unittest.TestCase):
+    def test_enhanced_lrc_spans(self):
+        blocks = [CaptionBlock(1, 0.42, 1.5, "夜空")]
+        for start, end, expected in [
+            (0.8, 1.1, "<00:00.42>夜<00:00.80>空<00:01.10>"),
+            (1.2, 1.5, "<00:00.42>夜<00:00.80><00:01.20>空<00:01.50>"),
+            (0.7, 2, "<00:00.42>夜<00:00.80>空<00:01.50>"),
+            (0.7, 0.6, "<00:00.42>夜<00:00.80>空"),
+        ]:
+            words = [
+                {"word": "夜", "start": 0.42, "end": 0.8},
+                None, {"word": ""},
+                {"text": "空", "start": start, "end": end},
+            ]
+            actual = to_enhanced_lrc(blocks, ["ja"], [{"words": words}])
+            self.assertEqual(actual, f"[00:00.42]{expected}\n")
+        self.assertEqual(to_enhanced_lrc(blocks, ["ja"]), "[00:00.42]夜空\n")
+        self.assertEqual(to_enhanced_lrc(blocks, ["en"]), "")
+
+    def test_enhanced_lrc_tracks_and_paths(self):
+        project = load_project(SAMPLE)
+        project.formats = ["lrc", "elrc"]
+        expected = (
+            "[00:00.12]<00:00.12>朝<00:00.70><00:00.80>の色<00:02.00>\n"
+            "[00:00.12]<00:00.12>asa <00:00.70><00:00.80>no iro<00:02.00>\n"
+            "[00:00.12]晨色\n"
+            "[00:00.12]Morning\n"
+            "[01:00.00]青い{空}\n"
+            "[01:00.00]aoi sora\n"
+            "[01:00.00]蓝天\n"
+            "[01:00.00]Blue {sky}\n"
+            "[60:00.00]また明日\n"
+            "[60:00.00]mata ashita\n"
+            "[60:00.00]明天见\n"
+            "[60:00.00]See you tomorrow\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            project.outdir = tmp
+            plain, enhanced = export_project(project)
+            self.assertEqual((plain.name, enhanced.name), ("字幕.lrc", "字幕.enhanced.lrc"))
+            self.assertEqual(enhanced.read_bytes(), expected.replace("\n", os.linesep).encode())
+            self.assertTrue(plain.read_text(encoding="utf8").startswith("[00:00.12]朝の色 / asa no iro"))
+            project.texts["romaji"] = ["manual", "aoi sora", "mata ashita"]
+            export_project(project)
+            self.assertEqual(enhanced.read_text(encoding="utf8").splitlines()[1], "[00:00.12]manual")
+
     def test_validation_contract(self):
         cases = json.loads((FIXTURES / "validation.json").read_text(encoding="utf8"))
         for case in cases:
@@ -100,6 +146,8 @@ from allegro_lyric_sync.project import export_project, load_project
 p = load_project(Path(sys.argv[1]))
 p.outdir = sys.argv[2]
 assert len(export_project(p)) == 5
+p.formats = ["elrc"]
+assert len(export_project(p)) == 1
 assert not {'torch', 'tkinter', 'allegro_lyric_sync.gui'}.intersection(sys.modules)
 """
         with tempfile.TemporaryDirectory() as tmp:

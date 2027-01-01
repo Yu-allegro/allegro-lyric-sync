@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertTriangle, FileText, Search, X } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileText, Search, X } from 'lucide-vue-next'
 import { useProjectStore } from '../stores/project'
 import { formatMsTs } from '../utils/timing'
 
@@ -19,6 +19,41 @@ const activeTracks = computed(() => {
 
 const selectedSet = computed(() => new Set(store.selectedIndices))
 
+const issueHint = computed(() => {
+  const report = store.diagnosticsReport
+  if (!report) return undefined
+  return `共 ${report.summary.totalFindings} 处异常，其中严重 ${report.summary.errorCount} 处。${report.acousticNote}`
+})
+
+watch(() => store.flaggedLineIndices.length, count => {
+  if (!count && store.diagnosticsFilter === 'issues') store.diagnosticsFilter = 'all'
+})
+
+function jump(direction: 'prev' | 'next') {
+  store.stopAudio()
+  store.jumpToIssue(direction)
+  const idx = store.activeIndex
+  if (idx === null) return
+  if (!store.filteredIndices.includes(idx)) store.searchQuery = ''
+  const word = store.findingsForLine(idx).find(f => f.wordIndex !== undefined)?.wordIndex
+  const wordStart = word !== undefined ? store.segments[idx]?.words?.[word]?.start : undefined
+  if (word !== undefined && store.focusedWordIndex === null) {
+    store.focusedWordIndex = word
+    if (typeof wordStart === 'number' && Number.isFinite(wordStart)) store.playhead = wordStart
+  }
+}
+
+function rowTint(idx: number) {
+  if (store.activeIndex === idx) return 'bg-[var(--accent-soft)]'
+  if (selectedSet.value.has(idx)) return 'bg-[var(--accent-soft)]/70'
+  if (!store.isLineReviewed(idx)) {
+    const severity = store.lineMaxSeverity(idx)
+    if (severity === 'error') return 'bg-[var(--danger-soft)]/70 hover:bg-[var(--danger-soft)]'
+    if (severity) return 'bg-[var(--warning-soft)] hover:bg-[#fceec7]'
+  }
+  return 'bg-white/45 hover:bg-white/75'
+}
+
 function onRowClick(idx: number, e: MouseEvent) {
   store.selectRow(idx, {
     range: e.shiftKey,
@@ -28,8 +63,8 @@ function onRowClick(idx: number, e: MouseEvent) {
 }
 
 watch(
-  () => store.activeIndex,
-  async (idx) => {
+  [() => store.activeIndex, () => store.selectedIndices],
+  async ([idx]) => {
     if (idx === null) return
     await nextTick()
     const rowEl = tableContainerRef.value?.querySelector<HTMLElement>(
@@ -54,20 +89,25 @@ watch(
           共 {{ store.segments.length }} 句
         </span>
 
-        <button
-          v-if="store.lowConfidenceCount > 0"
-          type="button"
-          class="btn-tactile ctrl-sm gap-1 rounded-full border px-2.5 font-medium cursor-pointer"
-          :class="
-            store.lowConfidenceOnly
-              ? 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning)]'
-              : 'border-white/80 bg-white/60 text-[var(--fg-secondary)] hover:bg-[var(--warning-soft)]'
-          "
-          @click="store.lowConfidenceOnly = !store.lowConfidenceOnly"
-        >
-          <AlertTriangle class="h-3.5 w-3.5 text-[var(--warning)]" />
-          仅显示低置信行 ({{ store.lowConfidenceCount }})
-        </button>
+        <div v-if="store.flaggedLineIndices.length" class="flex items-center gap-1">
+          <button type="button" class="btn-tactile btn-toggle-studio ctrl-sm gap-1 rounded-full px-2.5"
+            :aria-pressed="store.diagnosticsFilter === 'issues'" :title="issueHint"
+            @click="store.diagnosticsFilter = store.diagnosticsFilter === 'issues' ? 'all' : 'issues'">
+            <AlertCircle v-if="store.diagnosticsReport?.summary.errorCount" class="size-3.5 text-[var(--danger)]" />
+            <AlertTriangle v-else class="size-3.5" />
+            仅看异常行 ({{ store.flaggedLineIndices.length }})
+          </button>
+          <button type="button" class="btn-tactile btn-secondary-studio ctrl-sm w-7 rounded-full"
+            aria-label="跳到上一处异常" title="跳到上一处未复核异常并移动指针"
+            :disabled="!store.unresolvedFlaggedLineIndices.length" @click="jump('prev')">
+            <ChevronUp class="size-4" />
+          </button>
+          <button type="button" class="btn-tactile btn-secondary-studio ctrl-sm w-7 rounded-full"
+            aria-label="跳到下一处异常" title="跳到下一处未复核异常并移动指针"
+            :disabled="!store.unresolvedFlaggedLineIndices.length" @click="jump('next')">
+            <ChevronDown class="size-4" />
+          </button>
+        </div>
 
         <div class="relative">
           <Search
@@ -76,9 +116,9 @@ watch(
           <input
             v-model="store.searchQuery"
             type="text"
-            placeholder="筛选日文 / 罗马音 / 译文…"
+            placeholder="筛选歌词或译文…"
             aria-label="筛选歌词行"
-            class="studio-input ctrl-sm w-56 rounded-full pl-8 pr-7"
+            class="studio-input ctrl-sm w-44 xl:w-52 rounded-full pl-8 pr-7"
           />
           <button
             v-if="store.searchQuery"
@@ -93,7 +133,7 @@ watch(
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-[length:var(--text-xs)] text-[var(--fg-secondary)] mr-0.5">导入独立轨道：</span>
+        <span class="hidden xl:inline text-[length:var(--text-xs)] text-[var(--fg-secondary)] mr-0.5">导入独立轨道：</span>
         <button
           type="button"
           class="btn-tactile btn-secondary-studio ctrl-sm gap-1 rounded-full px-3 font-medium cursor-pointer"
@@ -139,16 +179,8 @@ watch(
             v-for="idx in store.filteredIndices"
             :key="idx"
             :data-row-index="idx"
-            class="transition-colors duration-100 cursor-pointer"
-            :class="[
-              store.activeIndex === idx
-                ? 'bg-[var(--accent-soft)]'
-                : selectedSet.has(idx)
-                  ? 'bg-[var(--accent-soft)]/70'
-                  : store.isLowConfidence(idx)
-                    ? 'bg-[var(--warning-soft)] hover:bg-[#fceec7]'
-                    : 'bg-white/45 hover:bg-white/75',
-            ]"
+            class="scroll-mt-8 transition-colors duration-100 cursor-pointer"
+            :class="rowTint(idx)"
             @click="onRowClick(idx, $event)"
           >
             <td
@@ -162,11 +194,12 @@ watch(
                   aria-hidden="true"
                 />
                 {{ idx + 1 }}
-                <AlertTriangle
-                  v-if="store.isLowConfidence(idx)"
-                  class="h-3 w-3 text-[var(--warning)]"
-                  title="模型置信度较低"
-                />
+                <span v-if="store.findingsForLine(idx).length"
+                  :title="store.isLineReviewed(idx) ? '本次会话已标记复核' : store.findingsForLine(idx).map(f => f.title).join('、')">
+                  <CheckCircle2 v-if="store.isLineReviewed(idx)" class="size-3 text-[var(--mint)]" />
+                  <AlertCircle v-else-if="store.lineMaxSeverity(idx) === 'error'" class="size-3 text-[var(--danger)]" />
+                  <AlertTriangle v-else class="size-3 text-[var(--warning)]" />
+                </span>
               </span>
             </td>
             <td class="px-2.5 py-1.5 text-[var(--fg-secondary)] tabular-nums whitespace-nowrap">

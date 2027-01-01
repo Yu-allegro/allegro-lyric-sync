@@ -143,6 +143,7 @@ class App(ProjectActions):
             "ass": BooleanVar(value=True),
             "kass": BooleanVar(value=False),
             "lrc": BooleanVar(value=False),
+            "elrc": BooleanVar(value=False),
             "json": BooleanVar(value=False),
         }
         self.open_when_done = BooleanVar(value=True)
@@ -305,8 +306,8 @@ class App(ProjectActions):
         row3.pack(fill=X, pady=(SPACE["xs"], 0))
         ttk.Label(row3, text="输出格式", style="FieldLabel.TLabel", width=8).pack(side=LEFT)
         self.format_chips: list[FormatChip] = []
-        for key in ("srt", "ass", "kass", "lrc", "json"):
-            label = "K-ASS" if key == "kass" else key.upper()
+        for key in self.fmt_vars:
+            label = {"kass": "K-ASS", "elrc": "E-LRC"}.get(key, key.upper())
             chip = FormatChip(row3, self.theme, label, self.fmt_vars[key])
             chip.pack(side=LEFT, padx=(SPACE["sm"], 0))
             self.format_chips.append(chip)

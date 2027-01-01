@@ -41,7 +41,7 @@ describe('preferences persistence', () => {
     saveAlignPrefs({
       depth: 'auto',
       tracks: '日中',
-      formats: ['kass', 'srt'],
+      formats: ['kass', 'srt', 'lrc', 'elrc'],
       outdir: 'D:/subs',
       spectralSnap: true,
       qwenRescue: false,
@@ -52,7 +52,7 @@ describe('preferences persistence', () => {
     expect(loadAlignPrefs()).toEqual({
       depth: 'auto',
       tracks: '日中',
-      formats: ['kass', 'srt'],
+      formats: ['kass', 'srt', 'lrc', 'elrc'],
       outdir: 'D:/subs',
       spectralSnap: true,
       qwenRescue: false,

@@ -76,14 +76,14 @@ fn is_pcm16_wav(path: &Path) -> bool {
     fs::File::open(path).ok().and_then(read_pcm16_header).is_some()
 }
 
-struct WavInfo {
-    sample_rate: u32,
-    channels: u16,
-    data_offset: usize,
-    data_len: usize,
+pub(crate) struct WavInfo {
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
+    pub(crate) data_offset: usize,
+    pub(crate) data_len: usize,
 }
 
-fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
+pub(crate) fn parse_pcm16_wav_info(bytes: &[u8]) -> Option<WavInfo> {
     read_pcm16_header(Cursor::new(bytes))
 }
 
@@ -224,7 +224,7 @@ pub fn compute_waveform_peaks(wav_path: &Path, bin_sec: f64) -> Result<WaveformP
     })
 }
 
-fn vocal_path(source: &Path, cache: &Path) -> PathBuf {
+pub(crate) fn vocal_path(source: &Path, cache: &Path) -> PathBuf {
     preview_cache_wav_path(source, &cache.join("vocals-v1"))
 }
 
@@ -263,20 +263,35 @@ pub fn prepare_preview_audio(media_path: &str, cache_dir: &Path, ffmpeg: &str) -
     Ok(mix)
 }
 
+pub(crate) fn resolve_realign_wav(
+    media_path: &str,
+    cache_dir: &Path,
+    ffmpeg: &str,
+) -> Result<(PathBuf, &'static str), String> {
+    let vocals = vocal_path(&resolve_clean_path(media_path), cache_dir);
+    if vocals.is_file() && is_pcm16_wav(&vocals) {
+        return Ok((vocals, "vocals"));
+    }
+    Ok((resolve_mix_wav(media_path, cache_dir, ffmpeg)?, "mix"))
+}
+
 fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<WaveformPayload, String> {
+    compute_waveform_peaks(&resolve_mix_wav(media_path, cache_dir, ffmpeg)?, 0.01)
+}
+
+fn resolve_mix_wav(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<PathBuf, String> {
     let source = resolve_clean_path(media_path);
     if !source.is_file() {
         return Err(format!("找不到音频或视频文件: {}", source.display()));
     }
 
-    let bin_sec = 0.01;
     if source
         .extension()
         .and_then(|s| s.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
         && is_pcm16_wav(&source)
     {
-        return compute_waveform_peaks(&source, bin_sec);
+        return Ok(source);
     }
 
     let cached = preview_cache_wav_path(&source, cache_dir);
@@ -284,7 +299,7 @@ fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<Wavef
         && fs::metadata(&cached).map(|m| m.len() > 44).unwrap_or(false)
         && is_pcm16_wav(&cached)
     {
-        return compute_waveform_peaks(&cached, bin_sec);
+        return Ok(cached);
     }
 
     let parent = cached.parent().ok_or_else(|| "缓存目录无效".to_string())?;
@@ -331,7 +346,7 @@ fn prepare_mix(media_path: &str, cache_dir: &Path, ffmpeg: &str) -> Result<Wavef
         .persist(&cached)
         .map_err(|e| format!("保存波形缓存失败: {}", e.error))?;
 
-    compute_waveform_peaks(&cached, bin_sec)
+    Ok(cached)
 }
 
 #[cfg(test)]
@@ -402,8 +417,10 @@ mod tests {
         let wav = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0@";
         fs::write(&source, wav).unwrap();
         let media = source.to_str().unwrap();
+        assert_eq!(resolve_realign_wav(media, cache, "ffmpeg").unwrap().1, "mix");
         assert!(prepare_preview_audio(media, cache, "ffmpeg").unwrap().vocals.is_none());
         cache_vocals(&resolve_clean_path(media), &source, cache).unwrap();
+        assert_eq!(resolve_realign_wav(media, cache, "ffmpeg").unwrap().1, "vocals");
         let track = prepare_preview_audio(media, cache, "ffmpeg").unwrap().vocals.unwrap();
         assert_eq!(track.peaks, vec![0.5]);
         fs::write(&source, [wav.as_slice(), &[0, 0]].concat()).unwrap();

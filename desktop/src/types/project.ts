@@ -1,7 +1,7 @@
 import { extensions } from '../../../allegro_lyric_sync/subtitle_contract.json'
 
 export type TrackKey = 'ja' | 'romaji' | 'zh' | 'en'
-export type ExportFormatKey = 'srt' | 'ass' | 'kass' | 'lrc' | 'json'
+export type ExportFormatKey = 'srt' | 'ass' | 'kass' | 'lrc' | 'elrc' | 'json'
 
 export interface WordSpan {
   word?: string
@@ -28,6 +28,79 @@ export interface Segment {
     [key: string]: WordSpan[] | undefined
   } | null
   [key: string]: unknown
+}
+
+export interface RealignLineRequest {
+  segment: Segment
+  mediaPath: string
+  floorSec: number
+  ceilSec?: number | null
+  language?: string | null
+}
+
+export interface RealignLineResult {
+  status: 'ok' | 'unavailable' | 'failed' | 'error'
+  message: string
+  candidate?: Segment | null
+  audioSource?: 'vocals' | 'mix' | null
+  oldStart?: number | null
+  oldEnd?: number | null
+  newStart?: number | null
+  newEnd?: number | null
+  windowStart?: number | null
+  windowEnd?: number | null
+  wordCount?: number | null
+  pronPreserved?: boolean | null
+}
+
+export interface LineRealignCandidate {
+  lineIndex: number
+  baseRevision: number
+  original: Segment
+  candidate: Segment
+  audioSource: RealignLineResult['audioSource']
+  oldStart: number
+  oldEnd: number
+  newStart: number
+  newEnd: number
+  windowStart: RealignLineResult['windowStart']
+  windowEnd: RealignLineResult['windowEnd']
+  wordCount: number
+  pronPreserved: RealignLineResult['pronPreserved']
+}
+
+export type DiagnosticSegmentInput = Pick<Segment, 'start' | 'end' | 'confidence' | 'words'>
+export type DiagnosticSeverity = 'error' | 'warning' | 'info'
+export type DiagnosticKind = 'reversedBounds' | 'collapsedDuration' | 'overlap' | 'outsideLine'
+  | 'unusuallyLongWord' | 'lowConfidence' | 'vocalSilence' | 'lateVocalOnset'
+export type AcousticStatus = 'vocalCacheChecked' | 'unavailableNoAudio'
+  | 'unavailableNoVocals' | 'unavailableUnreadable'
+export type DiagnosticsFilter = 'all' | 'issues' | 'errors' | 'lowConfidence'
+
+export interface DiagnosticFinding {
+  id: string
+  lineIndex: number
+  wordIndex?: number
+  kind: DiagnosticKind
+  severity: DiagnosticSeverity
+  title: string
+  detail: string
+  measuredMs?: number
+}
+
+export interface DiagnosticSummary {
+  totalFindings: number
+  errorCount: number
+  warningCount: number
+  affectedLineCount: number
+  flaggedLineIndices: number[]
+}
+
+export interface DiagnosticReport {
+  acousticStatus: AcousticStatus
+  acousticNote: string
+  summary: DiagnosticSummary
+  findings: DiagnosticFinding[]
 }
 
 export interface SyncOutcome {
@@ -112,6 +185,7 @@ export const FORMAT_OPTIONS: Array<{ key: ExportFormatKey; label: string; ext: s
   { key: 'ass', label: 'ASS 字幕', ext: '.' + extensions.ass, hint: '带样式的多轨合块字幕' },
   { key: 'kass', label: '卡拉 OK 走字', ext: '.' + extensions.kass, hint: '含逐字扫色标签（\\kf）' },
   { key: 'lrc', label: 'LRC 歌词', ext: '.' + extensions.lrc, hint: '音乐播放器逐行歌词' },
+  { key: 'elrc', label: '逐字 LRC 歌词', ext: '.' + extensions.elrc, hint: '音乐播放器逐字高亮（<mm:ss.xx>）' },
   { key: 'json', label: 'JSON 数据', ext: '.' + extensions.json, hint: '含逐字毫秒时间与元信息' },
 ]
 

@@ -296,7 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--zh", help="中文字幕 .txt（一行对应一句）")
     r.add_argument("--en", help="英文字幕 .txt（一行对应一句）")
     r.add_argument("-o", "--output", help="输出目录（默认与媒体同目录）")
-    r.add_argument("-f", "--format", default="srt", help="输出格式，逗号分隔：srt,ass,kass,lrc,json")
+    r.add_argument("-f", "--format", default="srt", help="输出格式，逗号分隔：srt,ass,kass,lrc,elrc,json")
     r.add_argument("--tracks", help="字幕轨道与顺序，如 日罗中英 / ja,romaji,zh,en（默认四轨全出）")
     r.add_argument(
         "--depth", choices=("fast", "medium", "heavy"),

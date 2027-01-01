@@ -1,4 +1,6 @@
 import { ask } from '@tauri-apps/plugin-dialog'
+import { isTauri } from '@tauri-apps/api/core'
+import { analyzeTimingStructure, LOW_CONFIDENCE_THRESHOLD } from '../utils/diagnostics'
 import { draftFor } from '../utils/drafts'
 import { readPlayback } from '../utils/playback'
 import { computed, ref, watch } from 'vue'
@@ -9,6 +11,7 @@ import {
   checkExportConflictsCommand,
   checkMediaStatusCommand,
   detectRuntimeCommand,
+  diagnoseProjectTimingCommand,
   exportProjectCommand,
   importTrackFileCommand,
   localFileToAssetUrl,
@@ -21,6 +24,7 @@ import {
   pickTrackTextFile,
   prepareWaveformCommand,
   previewLyricsFileCommand,
+  realignLineCommand,
   relaunchApp,
   saveProjectCommand,
   saveRuntimeSettingsCommand,
@@ -32,7 +36,12 @@ import type {
   AlignFinishedEvent,
   AlignStatus,
   AvailableUpdateInfo,
+  DiagnosticFinding,
+  DiagnosticReport,
+  DiagnosticsFilter,
+  DiagnosticSeverity,
   ExportFormatKey,
+  LineRealignCandidate,
   LyricProject,
   RuntimeInfo,
   ModelReport,
@@ -60,7 +69,7 @@ import {
   updateSegmentTiming,
 } from '../utils/timing'
 
-export const LOW_CONFIDENCE_THRESHOLD = 0.25
+export { LOW_CONFIDENCE_THRESHOLD }
 
 export type PlayMode = 'idle' | 'line' | 'continuous'
 
@@ -230,6 +239,101 @@ export const useProjectStore = defineStore('project', () => {
   const statusMessage = ref('选择音视频与日文歌词即可开始 AI 自动打轴，或拖入已有工程文件调轴')
 
   const segments = computed<Segment[]>(() => project.value?.outcome?.segments ?? [])
+  const diagnosticsReport = ref<DiagnosticReport | null>(null)
+  const diagnosticsFilter = ref<DiagnosticsFilter>('all')
+  const reviewedLineIndices = ref<number[]>([])
+  const focusedWordIndex = ref<number | null>(null)
+  const flaggedLineIndices = computed(() => diagnosticsReport.value?.summary.flaggedLineIndices ?? [])
+  const isLineReviewed = (index: number) => reviewedLineIndices.value.includes(index)
+  const unresolvedFlaggedLineIndices = computed(() =>
+    flaggedLineIndices.value.filter(i => !isLineReviewed(i)))
+
+  const diagnosticsMaps = computed(() => {
+    const lines = new Map<number, DiagnosticFinding[]>()
+    const words = new Map<string, DiagnosticFinding[]>()
+    for (const finding of diagnosticsReport.value?.findings ?? []) {
+      const { lineIndex, wordIndex } = finding
+      if (!lines.has(lineIndex)) lines.set(lineIndex, [])
+      lines.get(lineIndex)!.push(finding)
+      if (wordIndex !== undefined) {
+        const key = `${lineIndex}:${wordIndex}`
+        if (!words.has(key)) words.set(key, [])
+        words.get(key)!.push(finding)
+      }
+    }
+    return { lines, words }
+  })
+  const lineDiagnosticsMap = computed(() => diagnosticsMaps.value.lines)
+  const wordDiagnosticsMap = computed(() => diagnosticsMaps.value.words)
+  const findingsForLine = (i: number) => lineDiagnosticsMap.value.get(i) ?? []
+  const findingsForWord = (i: number, j: number) => wordDiagnosticsMap.value.get(`${i}:${j}`) ?? []
+  function lineMaxSeverity(index: number): DiagnosticSeverity | null {
+    const findings = findingsForLine(index)
+    if (findings.some(f => f.severity === 'error')) return 'error'
+    if (findings.some(f => f.severity === 'warning')) return 'warning'
+    return findings.length ? 'info' : null
+  }
+
+  function toggleLineReviewed(index: number) {
+    if (isLineReviewed(index)) reviewedLineIndices.value = reviewedLineIndices.value.filter(i => i !== index)
+    else reviewedLineIndices.value.push(index)
+  }
+
+  function jumpToIssue(direction: 'next' | 'prev') {
+    const indices = unresolvedFlaggedLineIndices.value
+    if (!indices.length) return
+    const forward = direction === 'next'
+    const ordered = forward ? indices : [...indices].reverse()
+    const current = activeIndex.value
+    const index = ordered.find(i => current === null || (forward ? i > current : i < current)) ?? ordered[0]
+    selectRow(index, { syncPlayhead: true })
+    const word = findingsForLine(index)[0]?.wordIndex
+    focusedWordIndex.value = word ?? null
+    const wordStart = word !== undefined ? segments.value[index]?.words?.[word]?.start : undefined
+    if (typeof wordStart === 'number' && Number.isFinite(wordStart)) playhead.value = wordStart
+  }
+
+  let diagnosticsVersion = 0
+  let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
+  function refreshDiagnostics() {
+    clearTimeout(diagnosticsTimer)
+    const version = ++diagnosticsVersion
+    if (!project.value) {
+      diagnosticsReport.value = null
+      return
+    }
+    const media = project.value.paths?.media
+    const available = mediaExists.value && !!media?.trim()
+    const native = available && isTauri()
+    const snapshot = segments.value
+    diagnosticsReport.value = analyzeTimingStructure(snapshot, available ? {
+      acousticStatus: 'unavailableNoVocals',
+      acousticNote: native ? '正在检查分离人声缓存。' : '预览模式仅检查字幕时间和置信度。',
+    } : {})
+    if (!native) return
+    diagnosticsTimer = setTimeout(async () => {
+      try {
+        const report = await diagnoseProjectTimingCommand(snapshot, media)
+        if (version === diagnosticsVersion && report) diagnosticsReport.value = report
+      } catch {
+        if (version === diagnosticsVersion && diagnosticsReport.value) {
+          diagnosticsReport.value.acousticStatus = 'unavailableUnreadable'
+          diagnosticsReport.value.acousticNote = '人声检查失败，已保留字幕时间和置信度检查结果。'
+        }
+      }
+    }, 200)
+  }
+
+  watch(project, () => {
+    waveformVersion++
+    reviewedLineIndices.value = []
+    diagnosticsFilter.value = 'all'
+    lowConfidenceOnly.value = false
+    focusedWordIndex.value = null
+  }, { flush: 'sync' })
+  watch(activeIndex, () => { focusedWordIndex.value = null }, { flush: 'sync' })
+  // Loading, committing timing and moving through history all replace the segment array.
+  watch([segments, mediaExists, () => project.value?.paths?.media], refreshDiagnostics, { flush: 'sync' })
 
   const projectName = computed(() => {
     if (filePath.value) {
@@ -311,7 +415,10 @@ export const useProjectStore = defineStore('project', () => {
     const q = searchQuery.value.trim().toLowerCase()
     const out: number[] = []
     for (let i = 0; i < segments.value.length; i++) {
-      if (lowConfidenceOnly.value && !isLowConfidence(i)) continue
+      const filter = diagnosticsFilter.value
+      if ((lowConfidenceOnly.value || filter === 'lowConfidence') && !isLowConfidence(i)) continue
+      if (filter === 'issues' && !lineDiagnosticsMap.value.has(i)) continue
+      if (filter === 'errors' && lineMaxSeverity(i) !== 'error') continue
       if (q) {
         const ja = (segments.value[i].text || '').toLowerCase()
         const ro = effectiveRomaji(i).toLowerCase()
@@ -378,6 +485,7 @@ export const useProjectStore = defineStore('project', () => {
     waveformError.value = ''
     if (!mediaPath.trim()) {
       mediaExists.value = false
+      refreshDiagnostics()
       return
     }
     waveformLoading.value = true
@@ -397,7 +505,10 @@ export const useProjectStore = defineStore('project', () => {
       if (version !== waveformVersion) return
       waveformError.value = err instanceof Error ? err.message : String(err)
     } finally {
-      if (version === waveformVersion) waveformLoading.value = false
+      if (version === waveformVersion) {
+        waveformLoading.value = false
+        refreshDiagnostics()
+      }
     }
   }
 
@@ -647,6 +758,95 @@ export const useProjectStore = defineStore('project', () => {
   function selectAllRows() {
     if (!filteredIndices.value.length) return
     setSelectedRange(filteredIndices.value, activeIndex.value)
+  }
+
+  let currentRealignRequestId = 0
+  const lineRealignPending = ref<{ lineIndex: number; baseRevision: number; requestId: number } | null>(null)
+  const lineRealignCandidate = ref<LineRealignCandidate | null>(null)
+  const lineRealignError = ref('')
+
+  function cancelLineRealign() {
+    currentRealignRequestId++
+    lineRealignPending.value = null
+    lineRealignCandidate.value = null
+    lineRealignError.value = ''
+  }
+
+  watch([project, editRevision], cancelLineRealign, { flush: 'sync' })
+  watch(activeIndex, index => {
+    const target = lineRealignPending.value?.lineIndex ?? lineRealignCandidate.value?.lineIndex
+    if (lineRealignError.value || (target !== undefined && target !== index)) cancelLineRealign()
+  }, { flush: 'sync' })
+
+  async function requestLineRealign(index?: number) {
+    const target = index ?? activeIndex.value
+    if (target === null || !project.value) return
+    const seg = segments.value[target]
+    if (!seg) return
+    const mediaPath = project.value.paths.media
+    if (!mediaExists.value || !mediaPath.trim()) {
+      return setStatus('请先关联有效音视频文件后再尝试单句重算', 'warning')
+    }
+    if (alignStatus.value !== 'idle') {
+      return setStatus('正在执行整曲打轴，请等待完成后再使用单句重算', 'warning')
+    }
+
+    const requestId = ++currentRealignRequestId
+    const baseRevision = editRevision.value
+    lineRealignPending.value = { lineIndex: target, baseRevision, requestId }
+    lineRealignCandidate.value = null
+    lineRealignError.value = ''
+    const original = cloneSegments([seg])[0]
+    let res
+    try {
+      res = await realignLineCommand({
+        segment: original, mediaPath, language: 'ja',
+        floorSec: target > 0 ? segments.value[target - 1].end : 0,
+        ceilSec: target + 1 < segments.value.length ? segments.value[target + 1].start : null,
+      })
+    } catch (err) {
+      if (requestId !== currentRealignRequestId) return
+      lineRealignPending.value = null
+      lineRealignError.value = err instanceof Error ? err.message : String(err)
+      return setStatus(lineRealignError.value, 'warning')
+    }
+    if (requestId !== currentRealignRequestId) return
+    lineRealignPending.value = null
+    if (!project.value?.outcome || editRevision.value !== baseRevision || !segments.value[target]) {
+      return setStatus('重算期间时间轴已改动，已放弃过期候选结果')
+    }
+    if (res.status !== 'ok' || !res.candidate) {
+      lineRealignError.value = res.message || '单句重算未生成有效结果'
+      return setStatus(lineRealignError.value, 'warning')
+    }
+    const candidate = res.candidate
+    lineRealignCandidate.value = {
+      lineIndex: target, baseRevision, original, candidate, audioSource: res.audioSource,
+      oldStart: res.oldStart ?? original.start, oldEnd: res.oldEnd ?? original.end,
+      newStart: res.newStart ?? candidate.start, newEnd: res.newEnd ?? candidate.end,
+      windowStart: res.windowStart, windowEnd: res.windowEnd,
+      wordCount: res.wordCount ?? candidate.words?.length ?? 0,
+      pronPreserved: res.pronPreserved,
+    }
+    setStatus('已生成单句重算候选，请试听后决定是否应用')
+  }
+
+  function auditionLineRealignCandidate() {
+    const cand = lineRealignCandidate.value
+    if (cand && audioSrc.value) playActiveLine({ start: cand.newStart, end: cand.newEnd })
+  }
+
+  function applyLineRealignCandidate() {
+    const cand = lineRealignCandidate.value
+    if (!cand || !project.value?.outcome) return
+    if (editRevision.value !== cand.baseRevision || !segments.value[cand.lineIndex]) {
+      cancelLineRealign()
+      return setStatus('时间轴已发生改动，已放弃过期候选结果', 'warning')
+    }
+    const next = cloneSegments(segments.value)
+    next[cand.lineIndex] = cloneSegments([cand.candidate])[0]
+    // commitTiming increments editRevision and synchronously clears the preview.
+    commitTiming(`重算第 ${cand.lineIndex + 1} 行`, next)
   }
 
   function commitTiming(
@@ -1218,6 +1418,12 @@ export const useProjectStore = defineStore('project', () => {
     dirty,
     wordMode,
     filteredIndices,
+    diagnosticsReport, diagnosticsFilter, reviewedLineIndices, focusedWordIndex,
+    flaggedLineIndices, unresolvedFlaggedLineIndices, lineDiagnosticsMap, wordDiagnosticsMap,
+    lineMaxSeverity, findingsForLine, findingsForWord, isLineReviewed,
+    refreshDiagnostics, jumpToIssue, toggleLineReviewed,
+    lineRealignPending, lineRealignCandidate, lineRealignError,
+    requestLineRealign, cancelLineRealign, auditionLineRealignCandidate, applyLineRealignCandidate,
     mediaExists,
     reuseError,
     selectedIndices,

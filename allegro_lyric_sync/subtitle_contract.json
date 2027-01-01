@@ -28,6 +28,7 @@
     "ass": "ass",
     "kass": "karaoke.ass",
     "lrc": "lrc",
+    "elrc": "enhanced.lrc",
     "json": "json"
   },
   "font": "Noto Sans CJK SC",

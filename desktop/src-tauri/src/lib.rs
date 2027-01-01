@@ -2,6 +2,8 @@ mod audio_preview;
 mod installer;
 mod project_io;
 mod python_runner;
+mod timing_diagnostics;
+use timing_diagnostics::{DiagnosticReport, DiagnosticSegmentInput};
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,8 +12,8 @@ use tauri::{AppHandle, Manager};
 use audio_preview::WaveformPayload;
 use project_io::{LyricProject, MediaStatusResult, OpenProjectResult};
 use python_runner::{
-    AlignRunnerState, DoctorResult, LyricsPreviewResult, RuntimeInfo, StartAlignRequest,
-    StopAlignResult,
+    AlignRunnerState, DoctorResult, LyricsPreviewResult, RealignLineRequest, RealignLineResult,
+    RuntimeInfo, StartAlignRequest, StopAlignResult,
 };
 
 #[tauri::command]
@@ -60,6 +62,20 @@ fn check_media_status(path: String) -> MediaStatusResult {
     let exists = !path.trim().is_empty() && resolved.is_file();
     let identity = project_io::web_identity(project_io::media_identity(&path));
     MediaStatusResult { exists, identity }
+}
+
+#[tauri::command]
+async fn diagnose_project_timing(
+    app: AppHandle,
+    segments: Vec<DiagnosticSegmentInput>,
+    media_path: Option<String>,
+) -> Result<DiagnosticReport, String> {
+    let cache = app.path().app_cache_dir().map_err(|e| format!("无法获取缓存目录: {e}"))?;
+    tokio_free_spawn(move || {
+        Ok(timing_diagnostics::diagnose(
+            &segments, media_path.as_deref(), &cache, &Default::default(),
+        ))
+    }).await
 }
 
 #[tauri::command]
@@ -123,6 +139,16 @@ async fn run_doctor(app: AppHandle) -> Result<DoctorResult, String> {
 #[tauri::command]
 fn preview_lyrics_file(path: String) -> Result<LyricsPreviewResult, String> {
     python_runner::preview_lyrics_file(&path)
+}
+
+#[tauri::command]
+async fn realign_line(
+    app: AppHandle,
+    runner: tauri::State<'_, AlignRunnerState>,
+    request: RealignLineRequest,
+) -> Result<RealignLineResult, String> {
+    let runner = runner.inner().clone();
+    tokio_free_spawn(move || python_runner::realign_line_sync(&app, &runner, request)).await
 }
 
 #[tauri::command]
@@ -267,6 +293,7 @@ pub fn run() {
             import_track_file,
             check_media_status,
             prepare_waveform,
+            diagnose_project_timing,
             open_folder,
             open_credit,
             detect_runtime,
@@ -276,6 +303,7 @@ pub fn run() {
             install_resources,
             cancel_setup,
             preview_lyrics_file,
+            realign_line,
             start_align,
             stop_align,
         ])

@@ -160,7 +160,7 @@ struct ActiveJob {
     force_requested: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AlignRunnerState(Arc<Mutex<Option<ActiveJob>>>);
 
 struct StartGuard<'a> {
@@ -180,6 +180,12 @@ impl Drop for StartGuard<'_> {
 }
 
 impl AlignRunnerState {
+    fn reserve_realign(&self) -> Result<StartGuard<'_>, String> {
+        self.reserve().map_err(|_| {
+            "正在执行整曲打轴，请等待完成或停止后再使用单句重算。".into()
+        })
+    }
+
     fn reserve(&self) -> Result<StartGuard<'_>, String> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_some() {
@@ -742,6 +748,75 @@ pub fn inspect_models(app: &AppHandle, paths: BTreeMap<String, String>, save: bo
         save_desktop_settings(app, &current)?;
     }
     Ok(report)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RealignLineRequest {
+    segment: Value,
+    media_path: String,
+    floor_sec: f64,
+    ceil_sec: Option<f64>,
+    language: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RealignLineResult {
+    status: String,
+    message: String,
+    candidate: Option<Value>,
+    audio_source: Option<String>,
+    old_start: Option<f64>,
+    old_end: Option<f64>,
+    new_start: Option<f64>,
+    new_end: Option<f64>,
+    window_start: Option<f64>,
+    window_end: Option<f64>,
+    word_count: Option<usize>,
+    pron_preserved: Option<bool>,
+}
+
+fn parse_realign_result(stdout: &[u8], stderr: &[u8]) -> Result<RealignLineResult, String> {
+    let raw = String::from_utf8_lossy(stdout);
+    let line = raw.lines().rev().find_map(|s| s.strip_prefix("@@REALIGN@@"))
+        .ok_or_else(|| String::from_utf8_lossy(stderr).lines().last()
+            .unwrap_or("未收到单句重算结果，请检查 Python 环境").to_owned())?;
+    serde_json::from_str(line).map_err(|e| format!("单句重算结果无效：{e}"))
+}
+
+pub fn realign_line_sync(
+    app: &AppHandle,
+    runner: &AlignRunnerState,
+    request: RealignLineRequest,
+) -> Result<RealignLineResult, String> {
+    let _reservation = runner.reserve_realign()?;
+    let settings = load_desktop_settings(app);
+    let (root, _) = find_repo_root_for_app(Some(app), &settings.repo_root_override);
+    let root = root.ok_or("请先在环境体检中配置源码路径")?;
+    let (python, _) = find_python(&settings.python_path_override, Some(&root));
+    let python = python.ok_or("请先在环境体检中选择 Python 解释器")?;
+    let env_file = find_env_file(Some(app), &settings, Some(&root));
+    let ffmpeg = desktop_ffmpeg(env_file.as_deref(), Some(&python));
+    let cache = app.path().app_cache_dir().map_err(|e| format!("无法获取缓存目录: {e}"))?;
+    let (wav, source) = audio_preview::resolve_realign_wav(&request.media_path, &cache, &ffmpeg)?;
+    let input = serde_json::json!({
+        "segment": request.segment,
+        "audioPath": wav,
+        "audioSource": source,
+        "floorSec": request.floor_sec,
+        "ceilSec": request.ceil_sec,
+        "language": request.language,
+    });
+    let mut cmd = configure_python_command(&python, &root, env_file.as_deref());
+    apply_models(&mut cmd, &settings);
+    let mut child = cmd.args(["-u", "-m", "allegro_lyric_sync.line_realign"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().map_err(|e| format!("无法启动单句重算：{e}"))?;
+    let written = serde_json::to_writer(child.stdin.take().expect("piped stdin"), &input);
+    let output = child.wait_with_output().map_err(|e| format!("单句重算进程失败：{e}"))?;
+    written.map_err(|e| format!("写入单句重算请求失败：{e}"))?;
+    parse_realign_result(&output.stdout, &output.stderr)
 }
 
 pub fn run_doctor_sync(app: &AppHandle) -> Result<DoctorResult, String> {
@@ -1466,6 +1541,37 @@ pub fn stop_align_impl(runner: &AlignRunnerState, force: bool) -> Result<StopAli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realign_reads_last_marker_and_rejects_invalid_output() {
+        let stdout = r#"@@REALIGN@@{"status":"failed","message":"first"}
+log
+@@REALIGN@@{"status":"ok","message":"候选","candidate":{"text":"光"},"audioSource":"vocals","wordCount":1,"pronPreserved":true}
+done"#;
+        let result = parse_realign_result(stdout.as_bytes(), b"").unwrap();
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.candidate.unwrap()["text"], "光");
+        assert_eq!(result.audio_source.as_deref(), Some("vocals"));
+        assert_eq!(result.word_count, Some(1));
+        assert_eq!(result.pron_preserved, Some(true));
+        assert!(parse_realign_result(b"@@REALIGN@@{}", b"").is_err());
+        assert_eq!(parse_realign_result(b"log", b"error").err().as_deref(), Some("error"));
+    }
+
+    #[test]
+    fn realign_rejects_busy_runner_and_releases_slot() {
+        let runner = AlignRunnerState::default();
+        let job = runner.reserve().unwrap();
+        assert_eq!(
+            runner.clone().reserve_realign().err().as_deref(),
+            Some("正在执行整曲打轴，请等待完成或停止后再使用单句重算。")
+        );
+        drop(job);
+        let preview = runner.reserve_realign().unwrap();
+        assert!(runner.reserve().is_err());
+        drop(preview);
+        assert!(runner.reserve().is_ok());
+    }
 
     #[test]
     fn managed_ffmpeg_follows_python_path_file() {

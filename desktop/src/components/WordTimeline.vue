@@ -35,9 +35,33 @@ watch(() => store.activeIndex, () => {
   if (store.playMode === 'line') store.stopAudio()
 })
 
+watch([() => store.activeIndex, () => store.focusedWordIndex], ([, focus]) => {
+  if (focus === null) return
+  const pos = ids.value.indexOf(focus)
+  if (pos >= 0) {
+    cancel()
+    slot.value = pos
+  }
+}, { immediate: true })
+
+function wordFinding(id: number) {
+  const findings = store.findingsForWord(store.activeIndex ?? 0, id)
+  return findings.find(f => f.severity === 'error') ?? findings[0]
+}
+function wordSeverity(id: number) {
+  const finding = wordFinding(id)
+  return finding && (finding.severity === 'error' ? 'token-error' : 'token-warning')
+}
+function wordTitle(id: number) {
+  const finding = wordFinding(id)
+  return finding ? `${label(id)} · ${finding.title}，${finding.detail}` : label(id)
+}
+const issue = computed(() => wordFinding(index.value))
+
 function choose(position: number) {
   cancel()
   slot.value = position
+  store.focusedWordIndex = index.value
   if (store.playMode === 'line') store.stopAudio()
 }
 
@@ -111,6 +135,10 @@ const vocals = computed(() => peaks(store.waveform?.vocals))
           <button class="btn-tactile btn-secondary-studio ctrl-sm" :aria-label="side === 'start' ? '起点提前 10 毫秒' : '终点提前 10 毫秒'" @click="nudge(side,-10)">−10</button>
           <button class="btn-tactile btn-secondary-studio ctrl-sm" :aria-label="side === 'start' ? '起点推后 10 毫秒' : '终点推后 10 毫秒'" @click="nudge(side,10)">+10</button>
         </span>
+        <span v-if="issue" class="ctrl-sm min-w-0 rounded-full border px-2" :title="wordTitle(index)"
+          :class="issue.severity === 'error' ? 'token-error' : 'token-warning'">
+          <span class="truncate">{{ issue.title }}</span>
+        </span>
       </div>
       <div class="rail-frame">
         <div ref="rail" class="rail">
@@ -120,7 +148,7 @@ const vocals = computed(() => peaks(store.waveform?.vocals))
           </svg>
           <div class="selection" :style="{ left: percent(current.start), right: 'calc(100% - ' + percent(current.end) + ')' }" />
           <button v-for="(id, pos) in ids" :key="id" class="token" :aria-pressed="slot === pos"
-            :title="label(id)" :aria-label="(pos+1) + ' ' + label(id)"
+            :class="wordSeverity(id)" :title="wordTitle(id)" :aria-label="(pos+1) + ' ' + wordTitle(id)"
             :style="{ left: percent(display.words![id].start), width: percent(line.start + display.words![id].end - display.words![id].start) }"
             @click="choose(pos)">{{ label(id) }}</button>
           <div v-if="store.isPlaying && store.playhead >= line.start && store.playhead <= line.end"
@@ -151,6 +179,7 @@ const vocals = computed(() => peaks(store.waveform?.vocals))
   gap: var(--space-3);
   font-variant-numeric: tabular-nums;
 }
+.tools > button, .nudge { flex: none; }
 .tools strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -195,7 +224,25 @@ button:disabled { opacity:.45; cursor:default; }
 }
 .rail svg { width:100%; height:64px; stroke-width:1.2; }
 .token { position:absolute; top:64px; height:32px; border-inline:1px solid white; background:#fae5ed; white-space:nowrap; overflow:hidden; }
+.token-error, .token-warning {
+  border: 1px solid currentColor;
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.token-error { color: var(--danger); background: var(--danger-soft); }
+.token.token-error::after, .token.token-warning::after {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: currentColor;
+}
 .token[aria-pressed=true] { background:var(--accent-active); color:white; font-weight:700; }
+.token-error[aria-pressed=true] { background: var(--danger); }
+.token-warning[aria-pressed=true] { background: var(--warning); }
 .selection { position:absolute; top:0; height:64px; background:#e6538924; }
 .handle { position:absolute; width:16px; height:64px; top:0; cursor:ew-resize; touch-action:none; color:var(--accent-active); }
 .start { transform:translateX(-100%); border-right:2px solid; }

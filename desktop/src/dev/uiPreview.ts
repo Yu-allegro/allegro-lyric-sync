@@ -39,6 +39,10 @@ function buildDemoSegments(): Segment[] {
       end: Number((row.start + (wi + 1) * span).toFixed(3)),
       confidence: idx === 3 ? 0.21 : 0.92,
     }))
+    if (idx === 3) {
+      words[4].end = Number((words[4].start + 0.030).toFixed(3))
+      words[5].start = words[4].end
+    }
     return {
       text: row.ja,
       start: row.start,
@@ -184,9 +188,10 @@ export function applyUiPreviewFromLocation(pinia?: Pinia): void {
       vocals,
     }
     store.audioSrc = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
-    store.selectedIndices = [2, 3]
-    store.activeIndex = 2
-    store.playhead = 7.45
+    store.selectedIndices = [3]
+    store.activeIndex = 3
+    store.focusedWordIndex = 4
+    store.playhead = mode === 'edit-word' ? segments[3].words![4].start : segments[3].start
     store.dirty = true
     store.wordMode = mode === 'edit-word'
     store.activeTab = 'edit'

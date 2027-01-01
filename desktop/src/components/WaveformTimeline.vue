@@ -106,13 +106,24 @@ function clampViewStart(next: number): number {
   return Math.max(0, Math.min(maxStart, next))
 }
 
-function ensureTimeVisible(t: number) {
+let scrollFrame = 0
+function ensureTimeVisible(t: number, smooth = false) {
+  cancelAnimationFrame(scrollFrame)
   const visibleSec = currentCanvasWidth / pxPerSec.value
-  if (t < viewStart.value + 0.3) {
-    viewStart.value = clampViewStart(t - visibleSec * 0.25)
-  } else if (t > viewStart.value + visibleSec - 0.5) {
-    viewStart.value = clampViewStart(t - visibleSec * 0.35)
+  const start = viewStart.value
+  if (t >= start + 0.3 && t <= start + visibleSec - 0.5) return
+  const target = clampViewStart(t - visibleSec * (t < start + 0.3 ? 0.25 : 0.35))
+  if (!smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    viewStart.value = target
+    return
   }
+  const began = performance.now()
+  function step(now: number) {
+    const progress = Math.min(1, (now - began) / 160)
+    viewStart.value = start + (target - start) * (1 - (1 - progress) ** 3)
+    if (progress < 1) scrollFrame = requestAnimationFrame(step)
+  }
+  scrollFrame = requestAnimationFrame(step)
 }
 
 function formatRulerTick(sec: number): string {
@@ -310,7 +321,7 @@ function drawCanvas() {
 
     const isSelected = selectedSet.has(i)
     const isActive = activeIdx === i
-    const isLow = store.isLowConfidence(i)
+    const severity = store.isLineReviewed(i) ? null : store.lineMaxSeverity(i)
 
     // Gap hairline hint to next block when gap <= 0.5s
     if (i + 1 < segs.length) {
@@ -325,18 +336,17 @@ function drawCanvas() {
     let fill = '#FFFFFF'
     let stroke = '#E2C2CD'
     let textColor = '#301A24'
-    let accentBar = '#F2C0D0'
-    if (isLow) {
+    if (severity === 'error') {
+      fill = '#FFF0F4'
+      stroke = '#D9557A'
+      textColor = '#8F1D3A'
+    } else if (severity) {
       fill = '#FFF6DE'
       stroke = '#DFB654'
       textColor = '#6E4B00'
-      accentBar = '#D4971A'
-    }
-    if (isSelected) {
-      fill = isLow ? '#FCECC2' : '#FFEAF0'
+    } else if (isSelected) {
+      fill = '#FFEAF0'
       stroke = '#BF3F6B'
-      textColor = '#301A24'
-      accentBar = '#BF3F6B'
     }
 
     const bx = left + 0.5
@@ -361,15 +371,27 @@ function drawCanvas() {
     ctx.lineWidth = isActive ? 1.8 : 1
     ctx.stroke()
 
-    // Specular inner top highlight & left accent pill inside block clip
+    // Clip word markers and the inner highlight to the rounded subtitle block.
     if (bw >= 8) {
       ctx.save()
       ctx.beginPath()
       ctx.roundRect(bx, by, bw, bh, 6)
       ctx.clip()
 
-      ctx.fillStyle = accentBar
-      ctx.fillRect(bx, by, 3, bh)
+      if (severity && seg.words) {
+        for (const finding of store.findingsForLine(i)) {
+          if (finding.wordIndex === undefined) continue
+          const word = seg.words[finding.wordIndex]
+          const start = timeToX(word.start)
+          const end = timeToX(word.end)
+          if (Math.max(start, end) < 0 || Math.min(start, end) > cssW) continue
+          const x = Math.max(bx + 2, Math.min(bx + bw - 6, Math.min(start, end)))
+          ctx.fillStyle = finding.severity === 'error' ? '#C92A50' : '#C9840E'
+          ctx.beginPath()
+          ctx.roundRect(x, by + bh - 7, Math.min(bx + bw - 2 - x, Math.max(4, Math.abs(end - start))), 4, 2)
+          ctx.fill()
+        }
+      }
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
       ctx.lineWidth = 1
@@ -500,6 +522,7 @@ function scrubTo(t: number) {
 }
 
 function onPointerDown(e: PointerEvent) {
+  cancelAnimationFrame(scrollFrame)
   if (e.button !== 0) return
   const canvas = canvasRef.value
   if (!canvas) return
@@ -697,6 +720,7 @@ function cancelDrag(e?: PointerEvent) {
 }
 
 function onWheel(e: WheelEvent) {
+  cancelAnimationFrame(scrollFrame)
   const canvas = canvasRef.value
   if (!canvas) return
   if (e.ctrlKey) {
@@ -818,17 +842,26 @@ watch(
 )
 
 watch(
-  () => store.activeIndex,
-  (idx) => {
-    if (idx !== null && store.segments[idx] && !store.isPlaying) {
-      ensureTimeVisible(store.segments[idx].start)
+  [() => store.activeIndex, () => store.focusedWordIndex, () => store.wordMode, () => store.selectedIndices],
+  ([idx, focus, wordMode]) => {
+    cancelAnimationFrame(scrollFrame)
+    if (wordMode) return
+    const line = idx === null ? undefined : store.segments[idx]
+    if (line && !store.isPlaying && !dragState.value.mode) {
+      const word = focus === null ? undefined : line.words?.[focus]
+      ensureTimeVisible(word?.start ?? line.start, true)
     }
     drawCanvas()
   },
+  { flush: 'post' },
 )
 
 watch(
-  () => [store.isPlaying ? null : store.playhead, store.segments, store.selectedIndices, store.waveform, waveMode.value, pxPerSec.value, viewStart.value],
+  () => [
+    store.diagnosticsReport, ...store.reviewedLineIndices,
+    store.isPlaying ? null : store.playhead, store.segments, store.waveform,
+    waveMode.value, pxPerSec.value, viewStart.value,
+  ],
   () => drawCanvas(),
   { deep: false },
 )
@@ -844,6 +877,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(scrollFrame)
   generation++
   mixRef.value?.pause()
   vocalRef.value?.pause()

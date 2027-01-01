@@ -796,6 +796,64 @@ mod tests {
     }
 
     #[test]
+    fn enhanced_lrc_spans() {
+        let mut outcome = load_project(&sample_project()).unwrap().outcome.unwrap();
+        let blocks = [CaptionBlock {
+            index: 1, start: 0.42, end: 1.5, ja: "夜空".into(),
+            romaji: String::new(), zh: String::new(), en: String::new(),
+        }];
+        let want = parse_tracks("日").unwrap();
+        for (start, end, expected) in [
+            (0.8, 1.1, "<00:00.42>夜<00:00.80>空<00:01.10>"),
+            (1.2, 1.5, "<00:00.42>夜<00:00.80><00:01.20>空<00:01.50>"),
+            (0.7, 2.0, "<00:00.42>夜<00:00.80>空<00:01.50>"),
+            (0.7, 0.6, "<00:00.42>夜<00:00.80>空"),
+        ] {
+            outcome.segments[0] = serde_json::json!({"words": [
+                {"word": "夜", "start": 0.42, "end": 0.8},
+                null, {"word": ""},
+                {"text": "空", "start": start, "end": end}
+            ]});
+            let actual = render::render("elrc", &blocks, &want, Some(&outcome)).unwrap();
+            assert_eq!(actual, format!("[00:00.42]{expected}\n"));
+        }
+        assert_eq!(render::render("elrc", &blocks, &want, None).unwrap(), "[00:00.42]夜空\n");
+        assert_eq!(render::render("elrc", &blocks, &["en".into()], None).unwrap(), "");
+    }
+
+    #[test]
+    fn enhanced_lrc_tracks_and_paths() {
+        let mut project = load_project(&sample_project()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        project.outdir = dir.path().display().to_string();
+        project.formats = vec!["lrc".into(), "elrc".into()];
+        let expected = concat!(
+            "[00:00.12]<00:00.12>朝<00:00.70><00:00.80>の色<00:02.00>\n",
+            "[00:00.12]<00:00.12>asa <00:00.70><00:00.80>no iro<00:02.00>\n",
+            "[00:00.12]晨色\n",
+            "[00:00.12]Morning\n",
+            "[01:00.00]青い{空}\n",
+            "[01:00.00]aoi sora\n",
+            "[01:00.00]蓝天\n",
+            "[01:00.00]Blue {sky}\n",
+            "[60:00.00]また明日\n",
+            "[60:00.00]mata ashita\n",
+            "[60:00.00]明天见\n",
+            "[60:00.00]See you tomorrow\n",
+        );
+        assert_eq!(export_project(&project).unwrap().len(), 2);
+        let plain = fs::read_to_string(dir.path().join("字幕.lrc")).unwrap();
+        assert!(plain.starts_with("[00:00.12]朝の色 / asa no iro"));
+        let enhanced = dir.path().join("字幕.enhanced.lrc");
+        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+        assert_eq!(fs::read(&enhanced).unwrap(), expected.replace('\n', newline).as_bytes());
+        project.texts.romaji = Some(vec!["manual".into(), "aoi sora".into(), "mata ashita".into()]);
+        export_project(&project).unwrap();
+        let manual = fs::read_to_string(enhanced).unwrap();
+        assert_eq!(manual.lines().nth(1), Some("[00:00.12]manual"));
+    }
+
+    #[test]
     fn export_matches_shared_contract() {
         let cases: Vec<Value> = serde_json::from_str(include_str!(
             "../../../tests/fixtures/export/expected.json"

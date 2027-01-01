@@ -41,6 +41,7 @@ pub(super) fn render(
         "ass" => Ok(to_ass(blocks, want)),
         "kass" => Ok(to_karaoke_ass(blocks, want, outcome)),
         "lrc" => Ok(to_lrc(blocks, want)),
+        "elrc" => Ok(to_enhanced_lrc(blocks, want, outcome)),
         "json" => to_json(blocks, outcome),
         _ => Err("请选择有效的输出格式".into()),
     }
@@ -170,6 +171,29 @@ fn strip_ws_lower(s: &str) -> String {
         .to_lowercase()
 }
 
+fn matching_romaji<'a>(seg_obj: Option<&'a Map<String, Value>>, val: &str) -> &'a [Value] {
+    let r_spans = seg_obj
+        .and_then(|o| o.get("pron_segs"))
+        .and_then(|v| v.as_object())
+        .and_then(|p| p.get("romaji"))
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut joined = String::new();
+    for s in r_spans {
+        if let Some(obj) = s.as_object() {
+            if let Some(t) = obj.get("text").filter(|v| !v.is_null()) {
+                joined.push_str(&value_to_py_str(t));
+            } else if let Some(w) = obj.get("word").filter(|v| !v.is_null()) {
+                joined.push_str(&value_to_py_str(w));
+            }
+        }
+    }
+    let same_romaji =
+        !r_spans.is_empty() && strip_ws_lower(&joined) == strip_ws_lower(val);
+    if same_romaji { r_spans } else { &[] }
+}
+
 fn to_karaoke_ass(
     blocks: &[CaptionBlock],
     want: &[String],
@@ -210,26 +234,8 @@ fn to_karaoke_ass(
                     track_texts.push(format!("{{\\kf{line_dur_cs}}}{}", ass_escape(val)));
                 }
             } else if key == "romaji" {
-                let r_spans = seg_obj
-                    .and_then(|o| o.get("pron_segs"))
-                    .and_then(|v| v.as_object())
-                    .and_then(|p| p.get("romaji"))
-                    .and_then(|v| v.as_array())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let mut joined = String::new();
-                for s in r_spans {
-                    if let Some(obj) = s.as_object() {
-                        if let Some(t) = obj.get("text").filter(|v| !v.is_null()) {
-                            joined.push_str(&value_to_py_str(t));
-                        } else if let Some(w) = obj.get("word").filter(|v| !v.is_null()) {
-                            joined.push_str(&value_to_py_str(w));
-                        }
-                    }
-                }
-                let same_romaji =
-                    !r_spans.is_empty() && strip_ws_lower(&joined) == strip_ws_lower(val);
-                if same_romaji {
+                let r_spans = matching_romaji(seg_obj, val);
+                if !r_spans.is_empty() {
                     let kf = format_kf_spans(r_spans, b.start, b.end);
                     if !kf.is_empty() {
                         track_texts.push(kf);
@@ -270,6 +276,77 @@ fn to_lrc(blocks: &[CaptionBlock], want: &[String]) -> String {
     } else {
         format!("{}\n", out.join("\n"))
     }
+}
+
+fn elrc_ts(t: f64) -> String {
+    let cs = (t.max(0.0) * 100.0).round_ties_even() as u64;
+    format!("<{:02}:{:02}.{:02}>", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+fn format_elrc_spans(spans: &[Value], line_start: f64, line_end: f64) -> String {
+    let round_cs = |t: f64| (t.max(0.0) * 100.0).round_ties_even() as u64;
+    let mut cursor = round_cs(line_start);
+    let limit = cursor.max(round_cs(line_end));
+    let mut last_start = cursor;
+    let mut parts = String::new();
+    for span in spans {
+        let Some(token) = span["word"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| span["text"].as_str()).filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let raw_start = span["start"].as_f64().unwrap_or(line_start);
+        let raw_end = span["end"].as_f64().unwrap_or(raw_start);
+        let start = round_cs(raw_start).clamp(cursor, limit);
+        let end = round_cs(raw_end).clamp(start, limit);
+        if !parts.is_empty() && start > cursor {
+            parts.push_str(&elrc_ts(cursor as f64 / 100.0));
+        }
+        parts.push_str(&elrc_ts(start as f64 / 100.0));
+        parts.push_str(&single_line(token));
+        last_start = start;
+        cursor = end;
+    }
+    if cursor > last_start {
+        parts.push_str(&elrc_ts(cursor as f64 / 100.0));
+    }
+    parts
+}
+
+fn to_enhanced_lrc(
+    blocks: &[CaptionBlock],
+    want: &[String],
+    outcome: Option<&SyncOutcome>,
+) -> String {
+    let segments = outcome.map(|o| o.segments.as_slice()).unwrap_or(&[]);
+    let mut out = String::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let seg = segments.get(i).and_then(Value::as_object);
+        let prefix = lrc_ts(b.start);
+        for key in want {
+            let val = match key.as_str() {
+                "ja" => &b.ja,
+                "romaji" => &b.romaji,
+                "zh" => &b.zh,
+                "en" => &b.en,
+                _ => continue,
+            };
+            if val.is_empty() {
+                continue;
+            }
+            let spans = match key.as_str() {
+                "ja" => seg.and_then(|o| o.get("words")).and_then(Value::as_array)
+                    .map(Vec::as_slice).unwrap_or(&[]),
+                "romaji" => matching_romaji(seg, val),
+                _ => &[],
+            };
+            let timed = format_elrc_spans(spans, b.start, b.end);
+            out.push_str(&prefix);
+            out.push_str(&if timed.is_empty() { single_line(val) } else { timed });
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn to_json(blocks: &[CaptionBlock], outcome: Option<&SyncOutcome>) -> Result<String, String> {

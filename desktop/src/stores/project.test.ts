@@ -7,10 +7,14 @@ import { draftFor } from '../utils/drafts'
 import { changeRate, readPlayback } from '../utils/playback'
 import type { LyricProject } from '../types/project'
 import { useProjectStore } from './project'
+import { diagnoseProjectTimingCommand, realignLineCommand } from '../api/bridge'
+import { analyzeTimingStructure } from '../utils/diagnostics'
 
 vi.mock('../utils/drafts', () => ({ draftFor: vi.fn() }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: vi.fn() }))
 vi.mock('../api/bridge', () => ({ checkAppUpdate: vi.fn(), relaunchApp: vi.fn(),
+  diagnoseProjectTimingCommand: vi.fn(),
+  realignLineCommand: vi.fn(),
   openProjectCommand: vi.fn(), saveProjectCommand: vi.fn(),
   pickMediaFile: vi.fn(), checkMediaStatusCommand: vi.fn(), projectReuseError: vi.fn(), stopAlignCommand: vi.fn() }))
 
@@ -30,6 +34,186 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+function issueProject(): LyricProject {
+  return {
+    ...original, paths: { ...original.paths, media: 'mix.wav' },
+    texts: { ja: ['春', '夏', '秋'], zh: null, en: null, romaji: null },
+    outcome: { depth: 'fast', engine: '', alignment_text: '', segments: [
+      { text: '春', start: 0, end: 1, confidence: 0.2 },
+      { text: '夏', start: 1, end: 2 },
+      { text: '秋', start: 2, end: 3, words: [{ start: 2.4, end: 2.4 }] },
+    ] },
+  }
+}
+
+function realignStore() {
+  const store = useProjectStore()
+  store.project = issueProject()
+  store.mediaExists = true
+  store.selectRow(1)
+  return store
+}
+
+const realigned = {
+  text: '夏', start: 1.14, end: 1.93,
+  words: [{ word: '夏', start: 1.14, end: 1.93 }],
+}
+
+it('previews and auditions without editing, then applies one line and undoes all its timing tracks', async () => {
+  const store = realignStore()
+  const before = issueProject().outcome!.segments
+  before[1] = {
+    ...before[1], words: [{ word: '夏', start: 1, end: 2 }],
+    pron_segs: { romaji: [{ text: 'natsu', start: 1.1, end: 1.9 }] },
+    pron_segments: [{ text: 'なつ', start: 1.05, end: 1.95 }],
+  }
+  store.project!.outcome!.segments = structuredClone(before)
+  vi.mocked(realignLineCommand).mockResolvedValueOnce({
+    status: 'ok', message: '', candidate: realigned, audioSource: 'vocals',
+    windowStart: 1, windowEnd: 2, wordCount: 1, pronPreserved: false,
+  })
+  await store.requestLineRealign()
+  expect(realignLineCommand).toHaveBeenCalledWith({
+    segment: before[1], floorSec: 1, ceilSec: 2, mediaPath: 'mix.wav', language: 'ja',
+  })
+  expect(store.lineRealignCandidate).toMatchObject({ lineIndex: 1, original: before[1], candidate: realigned })
+  store.audioSrc = 'mix.wav'
+  store.auditionLineRealignCandidate()
+  expect(store.playRequest).toMatchObject({ mode: 'line', startTime: 1.14, stopTime: 1.93 })
+  expect(store.segments).toEqual(before)
+  expect(store.dirty).toBe(false)
+  store.applyLineRealignCandidate()
+  expect(store.lineRealignCandidate).toBeNull()
+  expect(store.segments).toEqual([before[0], realigned, before[2]])
+  store.undo()
+  expect(store.segments).toEqual(before)
+})
+
+it.each(['edit', 'cancel', 'selection', 'project'])('ignores late realignment after %s', async change => {
+  const store = realignStore()
+  let finish!: () => void
+  vi.mocked(realignLineCommand).mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ status: 'ok', message: '', candidate: realigned })
+  }))
+  const request = store.requestLineRealign()
+  expect(store.lineRealignPending?.lineIndex).toBe(1)
+  const expected = issueProject().outcome!.segments
+  if (change === 'edit') {
+    store.updateLineTimingStrict(1, 1.2, 1.8)
+    expected[1] = { text: '夏', start: 1.2, end: 1.8 }
+  } else if (change === 'cancel') store.cancelLineRealign()
+  else if (change === 'selection') store.selectRow(2)
+  else store.project = issueProject()
+  expect(store.lineRealignPending).toBeNull()
+  finish()
+  await request
+  expect(store.lineRealignCandidate).toBeNull()
+  expect(store.lineRealignError).toBe('')
+  expect(store.segments).toEqual(expected)
+})
+
+it.each(['unavailable', 'failed'] as const)('shows a warning without editing when realignment is %s', async status => {
+  const store = realignStore()
+  vi.mocked(realignLineCommand).mockResolvedValueOnce({ status, message: '无法重算本行' })
+  await store.requestLineRealign()
+  expect(store.lineRealignPending).toBeNull()
+  expect(store.lineRealignError).toBe('无法重算本行')
+  expect(store.statusTone).toBe('warning')
+  expect(store.segments).toEqual(issueProject().outcome!.segments)
+  store.selectRow(0)
+  expect(store.lineRealignError).toBe('')
+})
+
+it('combines filters, wraps issue navigation and keeps reviews out of the project', async () => {
+  const store = useProjectStore()
+  store.project = issueProject()
+  store.selectRow(0)
+  store.diagnosticsFilter = 'issues'
+  expect(store.filteredIndices).toEqual([0, 2])
+  store.searchQuery = '秋'
+  expect(store.filteredIndices).toEqual([2])
+  store.lowConfidenceOnly = true
+  expect(store.filteredIndices).toEqual([])
+  store.searchQuery = ''
+  expect(store.filteredIndices).toEqual([0])
+  store.lowConfidenceOnly = false
+  store.diagnosticsFilter = 'errors'
+  expect(store.filteredIndices).toEqual([2])
+  store.diagnosticsFilter = 'lowConfidence'
+  expect(store.filteredIndices).toEqual([0])
+  store.diagnosticsFilter = 'all'
+  store.jumpToIssue('next')
+  expect(store.selectedIndices).toEqual([2])
+  expect(store.focusedWordIndex).toBe(0)
+  expect(store.playhead).toBe(2.4)
+  expect(store.findingsForWord(2, 0)).toEqual(store.findingsForLine(2))
+  store.jumpToIssue('next')
+  expect(store.activeIndex).toBe(0)
+  expect(store.focusedWordIndex).toBeNull()
+  expect(store.playhead).toBe(0)
+  store.jumpToIssue('prev')
+  expect(store.activeIndex).toBe(2)
+  store.toggleLineReviewed(2)
+  expect(store.unresolvedFlaggedLineIndices).toEqual([0])
+  store.jumpToIssue('next')
+  expect(store.activeIndex).toBe(0)
+  expect(store.dirty).toBe(false)
+  expect(store.project).toEqual(issueProject())
+  store.toggleLineReviewed(2)
+  expect(store.isLineReviewed(2)).toBe(false)
+  store.toggleLineReviewed(0)
+  await store.openProjectFromPath(path)
+  expect(store.reviewedLineIndices).toEqual([])
+  expect(store.flaggedLineIndices).toEqual([])
+})
+
+it('rechecks edits and history synchronously while retaining session reviews', () => {
+  const store = useProjectStore()
+  store.project = issueProject()
+  store.toggleLineReviewed(2)
+  const fixed = issueProject().outcome!.segments
+  fixed[2].words![0].end = 2.8
+  store.commitTiming('修改字词', fixed)
+  expect(store.flaggedLineIndices).toEqual([0])
+  store.undo()
+  expect(store.lineMaxSeverity(2)).toBe('error')
+  expect(store.unresolvedFlaggedLineIndices).toEqual([0])
+  store.redo()
+  expect(store.lineMaxSeverity(2)).toBeNull()
+  expect(store.isLineReviewed(2)).toBe(true)
+  store.project = null
+  expect(store.diagnosticsReport).toBeNull()
+  expect(store.reviewedLineIndices).toEqual([])
+})
+
+it('ignores late results and retains structural findings on a rejected check', async () => {
+  vi.stubGlobal('isTauri', true)
+  const store = useProjectStore()
+  const command = vi.mocked(diagnoseProjectTimingCommand)
+  const old = analyzeTimingStructure([])
+  let finish!: () => void
+  command.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(old) }))
+  store.project = issueProject()
+  store.mediaExists = true
+  store.refreshDiagnostics()
+  await vi.advanceTimersByTimeAsync(250)
+  expect(command).toHaveBeenCalledTimes(1)
+  const latest = analyzeTimingStructure(store.segments, {
+    acousticStatus: 'vocalCacheChecked', acousticNote: '已检查人声。',
+  })
+  command.mockResolvedValueOnce(latest)
+  store.refreshDiagnostics()
+  await vi.advanceTimersByTimeAsync(250)
+  finish()
+  await Promise.resolve()
+  expect(store.diagnosticsReport).toEqual(latest)
+  command.mockRejectedValueOnce(new Error('read failed'))
+  store.refreshDiagnostics()
+  await vi.advanceTimersByTimeAsync(250)
+  expect(store.diagnosticsReport?.acousticStatus).toBe('unavailableUnreadable')
+  expect(store.flaggedLineIndices).toEqual([0, 2])
 })
 
 it('debounces repeated edits and clears the draft only on successful save', async () => {

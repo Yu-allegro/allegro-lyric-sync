@@ -9,10 +9,14 @@ import type {
   AlignLogEvent,
   AlignProgressEvent,
   DoctorResult,
+  DiagnosticReport,
+  DiagnosticSegmentInput,
   LyricProject,
   LyricsPreviewResult,
   MediaStatusResult,
   OpenProjectResult,
+  RealignLineRequest,
+  RealignLineResult,
   RuntimeInfo,
   StartAlignRequest,
   StopAlignResult,
@@ -27,6 +31,14 @@ export interface DragDropPayload {
 
 export async function openProjectCommand(path: string): Promise<OpenProjectResult> {
   return invoke<OpenProjectResult>('open_project', { path })
+}
+
+export function diagnoseProjectTimingCommand(segments: DiagnosticSegmentInput[], mediaPath?: string | null) {
+  return invoke<DiagnosticReport>('diagnose_project_timing', { segments, mediaPath })
+}
+
+export function realignLineCommand(request: RealignLineRequest): Promise<RealignLineResult> {
+  return invoke<RealignLineResult>('realign_line', { request })
 }
 
 export function projectReuseError(project: LyricProject): Promise<string> {
